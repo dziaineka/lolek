@@ -201,6 +201,8 @@ defmodule Lolek.ConverterTest do
 
       assert File.read!(compressed_path) == "ok"
       assert File.read!(ffmpeg_args_file) =~ "-c:v\nlibx264\n"
+      assert File.read!(ffmpeg_args_file) =~ "-preset\nveryfast\n"
+      assert File.read!(ffmpeg_args_file) =~ "-vf\nscale=w='min(iw,1280)':h='min(ih,1280)'"
       refute File.exists?(file_path)
     end)
   end

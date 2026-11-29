@@ -132,7 +132,57 @@ defmodule Lolek.Converter do
 
         :compress ->
           prepare_encoded_video(file_path, prepared_path)
+
+        {:remux, audio_codec, fallback} ->
+          prepare_remuxed_video(file_path, prepared_path, audio_codec, fallback)
       end
+    end
+  end
+
+  # An H.264 video in another container (for example MKV from YouTube) or with other
+  # audio needs only a new container. The video stream is copied, which takes much less
+  # CPU than an encode. When the remux fails, the video is encoded as before.
+  @spec prepare_remuxed_video(
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          :compress | :too_big_media
+        ) ::
+          {:ok, String.t()} | {:error, term()}
+  defp prepare_remuxed_video(file_path, prepared_path, audio_codec, fallback) do
+    case remux_video(file_path, prepared_path, audio_codec) do
+      :ok ->
+        with :ok <- remove_encoded_source(file_path, prepared_path) do
+          {:ok, prepared_path}
+        end
+
+      {:error, reason} ->
+        Logger.warning("Remux to MP4 failed: #{inspect(reason)}")
+        File.rm(prepared_path)
+
+        case fallback do
+          :compress -> prepare_encoded_video(file_path, prepared_path)
+          :too_big_media -> {:error, :too_big_media}
+        end
+    end
+  end
+
+  @spec remux_video(String.t(), String.t(), String.t() | nil) :: :ok | {:error, term()}
+  defp remux_video(file_path, prepared_path, audio_codec) do
+    audio_args =
+      if audio_codec == "aac", do: ["-c:a", "copy"], else: ["-c:a", "aac", "-b:a", "128k"]
+
+    args =
+      ["-y", "-i", file_path, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"] ++
+        audio_args ++ ["-movflags", "+faststart", prepared_path]
+
+    with {:ok, _result} <-
+           Lolek.Command.run("ffmpeg", args,
+             timeout: command_timeout(:convert_command_timeout_seconds)
+           ),
+         :ok <- ensure_telegram_file_size(prepared_path) do
+      Logger.info("Remuxed video to MP4: #{Path.basename(prepared_path)}")
+      :ok
     end
   end
 
@@ -145,8 +195,10 @@ defmodule Lolek.Converter do
     end
   end
 
-  @spec video_preparation_strategy(String.t()) ::
-          {:ok, :compress | :passthrough} | {:error, term()}
+  @type video_strategy ::
+          :compress | :passthrough | {:remux, String.t() | nil, :compress | :too_big_media}
+
+  @spec video_preparation_strategy(String.t()) :: {:ok, video_strategy()} | {:error, term()}
   defp video_preparation_strategy(file_path) do
     with {:ok, file_size} <- Lolek.File.file_size(file_path),
          {:ok, duration} <- video_duration(file_path) do
@@ -159,25 +211,27 @@ defmodule Lolek.Converter do
   end
 
   @spec encoding_strategy(String.t(), non_neg_integer(), non_neg_integer()) ::
-          :compress | :passthrough | :too_big_media
+          video_strategy() | :too_big_media
   defp encoding_strategy(file_path, file_size, duration) do
-    cond do
-      within_encoding_budget?(file_size) and telegram_video?(file_path) ->
-        :passthrough
+    # A codec change can grow even a small source, so always budget the output.
+    fallback =
+      if compressible_file?(file_size) and compressible_duration?(duration),
+        do: :compress,
+        else: :too_big_media
 
-      not compressible_file?(file_size) or not compressible_duration?(duration) ->
-        :too_big_media
+    codecs = if within_encoding_budget?(file_size), do: stream_codecs(file_path), else: %{}
 
-      true ->
-        # A codec change can grow even a small source, so always budget the output.
-        :compress
+    case codecs do
+      %{video: "h264"} ->
+        if mp4?(file_path), do: :passthrough, else: {:remux, codecs[:audio], fallback}
+
+      _ ->
+        fallback
     end
   end
 
-  @spec telegram_video?(String.t()) :: boolean()
-  defp telegram_video?(file_path) do
-    Path.extname(file_path) |> String.downcase() == ".mp4" and h264_codec?(file_path)
-  end
+  @spec mp4?(String.t()) :: boolean()
+  defp mp4?(file_path), do: Path.extname(file_path) |> String.downcase() == ".mp4"
 
   @spec within_encoding_budget?(non_neg_integer()) :: boolean()
   defp within_encoding_budget?(file_size) do
@@ -405,30 +459,45 @@ defmodule Lolek.Converter do
   defp encoder_name({:vaapi, _device}), do: "h264_vaapi"
   defp encoder_name({:qsv, _device}), do: "h264_qsv"
 
-  @spec h264_codec?(String.t()) :: boolean()
-  defp h264_codec?(file_path) do
+  # Returns the codec of the first video stream and of the first audio stream.
+  @spec stream_codecs(String.t()) :: %{optional(:video | :audio) => String.t()}
+  defp stream_codecs(file_path) do
     case Lolek.Command.run(
            "ffprobe",
            [
              "-v",
              "error",
-             "-select_streams",
-             "v:0",
              "-show_entries",
-             "stream=codec_name",
+             "stream=codec_type,codec_name",
              "-of",
-             "default=noprint_wrappers=1:nokey=1",
+             "json",
              file_path
            ],
            timeout: command_timeout(:probe_command_timeout_seconds)
          ) do
       {:ok, result} ->
-        stdout_data = Keyword.get(result, :stdout, [])
-        codec = stdout_data |> IO.iodata_to_binary() |> String.trim()
-        codec == "h264"
+        result |> Keyword.get(:stdout, []) |> IO.iodata_to_binary() |> parse_stream_codecs()
 
       _ ->
-        false
+        %{}
+    end
+  end
+
+  @spec parse_stream_codecs(String.t()) :: %{optional(:video | :audio) => String.t()}
+  defp parse_stream_codecs(output) do
+    case Jason.decode(output) do
+      {:ok, %{"streams" => streams}} when is_list(streams) ->
+        Enum.reduce(streams, %{}, fn
+          %{"codec_type" => type, "codec_name" => name}, codecs
+          when type in ["video", "audio"] and is_binary(name) ->
+            Map.put_new(codecs, String.to_existing_atom(type), name)
+
+          _stream, codecs ->
+            codecs
+        end)
+
+      _ ->
+        %{}
     end
   end
 

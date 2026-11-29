@@ -18,7 +18,7 @@ defmodule Lolek.GalleryDownloaderTest do
 
         write_script(bin_dir, "gallery-dl", """
         #!/bin/sh
-        dest=; media_range=; ytdl_enabled=0; ytdl_module=0
+        dest=; media_range=; ytdl_enabled=0; ytdl_module=0; ytdl_format=0
         while [ "$#" -gt 0 ]; do
           case "$1" in
             --dest) shift; dest="$1" ;;
@@ -28,6 +28,8 @@ defmodule Lolek.GalleryDownloaderTest do
               case "$1" in
                 extractor.ytdl.enabled=true) ytdl_enabled=1 ;;
                 extractor.ytdl.module=yt_dlp) ytdl_module=1 ;;
+                "extractor.ytdl.cmdline-args=--format-sort +vcodec:h264,+acodec:aac")
+                  ytdl_format=1 ;;
               esac
               ;;
           esac
@@ -36,6 +38,7 @@ defmodule Lolek.GalleryDownloaderTest do
         [ "$ytdl_enabled" = "1" ] || exit 1
         [ "$ytdl_module" = "1" ] || exit 2
         [ "$media_range" = "1-50" ] || exit 3
+        [ "$ytdl_format" = "1" ] || exit 4
         printf photo > "$dest/photo.jpg"
         """)
 

@@ -6,6 +6,7 @@ defmodule Lolek.GalleryDownloader do
 
   @image_extensions ~w(.jpg .jpeg .png .gif .webp .avif .heic .heif)
   @video_extensions ~w(.mp4 .mkv .webm .mov .m4v)
+  @ytdl_format_sort "+vcodec:h264,+acodec:aac"
   # Twitter/X keeps the post text in "content", Bluesky in "text".
   @text_post_fields ~w(content text description)
 
@@ -39,7 +40,11 @@ defmodule Lolek.GalleryDownloader do
           "-o",
           "extractor.ytdl.enabled=true",
           "-o",
-          "extractor.ytdl.module=yt_dlp"
+          "extractor.ytdl.module=yt_dlp",
+          # Prefer H.264 and AAC like the yt-dlp download. Without this, YouTube gives
+          # AV1 or VP9 video, which needs a full encode. H.264 needs only a remux.
+          "-o",
+          "extractor.ytdl.cmdline-args=--format-sort #{@ytdl_format_sort}"
         ] ++
           cookies_args ++
           config_args() ++

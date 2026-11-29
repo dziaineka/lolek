@@ -170,8 +170,55 @@ defmodule Lolek.ConverterTest do
     end)
   end
 
+  for {audio_codec, audio_args} <- [
+        {"aac", "-c:a\ncopy\n"},
+        {"opus", "-c:a\naac\n-b:a\n128k\n"}
+      ] do
+    @tag :tmp_dir
+    test "remuxes a non-mp4 H.264 video with #{audio_codec} audio without an encode", %{
+      tmp_dir: tmp_dir
+    } do
+      preserve_converter_env(fn ->
+        bin_dir = Path.join(tmp_dir, "bin")
+        file_path = Path.join(tmp_dir, "downloaded.mkv")
+        compressed_path = Path.join(tmp_dir, "compressed.mp4")
+        ffmpeg_args_file = Path.join(tmp_dir, "ffmpeg.args")
+
+        File.write!(file_path, String.duplicate("x", 10))
+        put_video_probe(bin_dir, "10.0", "h264", unquote(audio_codec))
+
+        put_fake_executable(bin_dir, "ffmpeg", """
+        output=
+        for arg do
+          printf '%s\\n' "$arg" >> "#{ffmpeg_args_file}"
+          output="$arg"
+        done
+        printf ok > "$output"
+        """)
+
+        put_compression_env()
+        Application.put_env(:lolek, :max_file_size_to_send_to_telegram, 100)
+        # The source is within the size budget, so it does not need an encode.
+        Application.put_env(:lolek, :max_video_size_to_send_to_telegram, 50)
+
+        System.put_env("PATH", bin_dir <> path_delimiter() <> System.get_env("PATH", ""))
+        {:ok, _apps} = Application.ensure_all_started(:erlexec)
+
+        assert {:ok, {:prepared_media, ^tmp_dir, [^compressed_path]}} =
+                 Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, [file_path]})
+
+        ffmpeg_args = File.read!(ffmpeg_args_file)
+        assert File.read!(compressed_path) == "ok"
+        assert ffmpeg_args =~ "-map\n0:v:0\n-map\n0:a:0?\n-c:v\ncopy\n"
+        assert ffmpeg_args =~ unquote(audio_args)
+        refute ffmpeg_args =~ "libx264"
+        refute File.exists?(file_path)
+      end)
+    end
+  end
+
   @tag :tmp_dir
-  test "converts a non-mp4 video even when its codec is h264", %{tmp_dir: tmp_dir} do
+  test "encodes a non-mp4 H.264 video when the remux fails", %{tmp_dir: tmp_dir} do
     preserve_converter_env(fn ->
       bin_dir = Path.join(tmp_dir, "bin")
       file_path = Path.join(tmp_dir, "downloaded.mkv")
@@ -187,11 +234,16 @@ defmodule Lolek.ConverterTest do
         printf '%s\\n' "$arg" >> "#{ffmpeg_args_file}"
         output="$arg"
       done
-      printf ok > "$output"
+      case "$*" in
+        *libx264*) printf ok > "$output" ;;
+        *) printf partial > "$output"; exit 1 ;;
+      esac
       """)
 
       put_compression_env()
       Application.put_env(:lolek, :max_file_size_to_send_to_telegram, 100)
+      # The source is within the size budget, so it does not need an encode.
+      Application.put_env(:lolek, :max_video_size_to_send_to_telegram, 50)
 
       System.put_env("PATH", bin_dir <> path_delimiter() <> System.get_env("PATH", ""))
       {:ok, _apps} = Application.ensure_all_started(:erlexec)
@@ -200,6 +252,7 @@ defmodule Lolek.ConverterTest do
                Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, [file_path]})
 
       assert File.read!(compressed_path) == "ok"
+      assert File.read!(ffmpeg_args_file) =~ "-c:v\ncopy\n"
       assert File.read!(ffmpeg_args_file) =~ "-c:v\nlibx264\n"
       assert File.read!(ffmpeg_args_file) =~ "-preset\nveryfast\n"
       assert File.read!(ffmpeg_args_file) =~ "-vf\nscale=w='min(iw,1280)':h='min(ih,1280)'"
@@ -779,14 +832,14 @@ defmodule Lolek.ConverterTest do
     Application.put_env(:lolek, :hw_device, "/dev/dri/renderD128")
   end
 
-  defp put_video_probe(bin_dir, duration, codec) do
+  defp put_video_probe(bin_dir, duration, codec, audio_codec \\ "aac") do
     put_fake_executable(bin_dir, "ffprobe", """
     case "$*" in
       *stream=codec_type,duration*)
         printf '{"streams":[{"codec_type":"video","duration":"#{duration}"}],"format":{}}\\n'
         ;;
-      *stream=codec_name*)
-        printf '#{codec}\\n'
+      *stream=codec_type,codec_name*)
+        printf '{"streams":[{"codec_type":"video","codec_name":"#{codec}"},{"codec_type":"audio","codec_name":"#{audio_codec}"}]}\\n'
         ;;
       *)
         exit 1

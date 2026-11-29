@@ -23,7 +23,7 @@ let
     inherit version;
     src = root;
     mixEnv = "dev";
-    hash = "sha256-a2Vxinhb1Ca+hq+o7tQFHvblZghR23H3CB+y148czCk=";
+    hash = "sha256-8Bi1pPwK6DnqejFGuHNaEBUuyOhbD1YkA5bdCqIe01E=";
   };
 in
 {

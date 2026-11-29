@@ -34,7 +34,7 @@ let
         pname = "lolek-mix-deps";
         inherit version;
         src = root;
-        hash = "sha256-E7NpvGaOMVPYCNC6fT/b/3a8GgQt0sf4pZyggNuWRYk=";
+        hash = "sha256-sQ3ibLUw2MOH/n/CB4hJQ3+BMdJBpVapzuSQOeNlhVo=";
       };
       doCheck = true;
       nativeCheckInputs = [ pkgs.getconf ];

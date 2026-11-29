@@ -1,5 +1,7 @@
+import itertools
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -30,10 +32,11 @@ def download(url, path):
 
 
 def output_path(arguments):
-    try:
-        return Path(arguments[arguments.index("-o") + 1])
-    except (ValueError, IndexError) as error:
-        raise ValueError("yt-dlp command does not contain -o PATH") from error
+    # Typed outputs like "-o infojson:PATH" are not the media path.
+    for option, value in itertools.pairwise(arguments):
+        if option == "-o" and not re.match(r"^[a-z_]+:", value):
+            return Path(value)
+    raise ValueError("yt-dlp command does not contain -o PATH")
 
 
 def main():

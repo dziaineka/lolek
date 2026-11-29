@@ -39,6 +39,7 @@ defmodule Lolek.DownloaderTest do
       max_filesize=
       no_playlist=0
       remux_video=
+      info_json=0
 
       while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -60,6 +61,9 @@ defmodule Lolek.DownloaderTest do
           --no-playlist)
             no_playlist=1
             ;;
+          --write-info-json)
+            info_json=1
+            ;;
         esac
 
         shift
@@ -68,6 +72,7 @@ defmodule Lolek.DownloaderTest do
       [ "$max_filesize" = "12345" ] || exit 9
       [ "$no_playlist" = "1" ] || exit 10
       [ "$remux_video" = "mp4" ] || exit 12
+      [ "$info_json" = "1" ] || exit 13
       printf video > "$output"
       """)
 

@@ -171,6 +171,10 @@ defmodule Lolek.Downloader do
           "yt-dlp",
           yt_dlp_cookies_args() ++
             [
+              # The metadata of the post, for Lolek.SourceMetadata.
+              "--write-info-json",
+              "-o",
+              "infojson:" <> Path.join(output_path, yt_dlp_info_stem()),
               "--format-sort",
               "+vcodec:h264,+acodec:aac",
               "--remux-video",
@@ -185,6 +189,11 @@ defmodule Lolek.Downloader do
           timeout: command_timeout(:download_command_timeout_seconds)
         )
     end
+  end
+
+  @spec yt_dlp_info_stem() :: String.t()
+  defp yt_dlp_info_stem do
+    Path.basename(Lolek.SourceMetadata.yt_dlp_info_file_name(), ".info.json")
   end
 
   @spec yt_dlp_cookies_args() :: [String.t()]

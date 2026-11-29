@@ -4,6 +4,7 @@ defmodule Lolek.SourceMetadata do
   """
 
   @post_file_name "post.json"
+  @yt_dlp_info_file_name "yt_dlp.info.json"
   @max_title_length 160
   @threads_handle ~r{\A/@([^/]+)/}
 
@@ -16,10 +17,39 @@ defmodule Lolek.SourceMetadata do
   def get_or_fetch(url, folder_path) do
     case read_cached(folder_path) do
       {:ok, post} -> {:ok, enrich_cached(post, folder_path)}
-      {:error, :enoent} -> fetch_and_cache(url, folder_path)
+      {:error, :enoent} -> fetch_or_defer(url, folder_path)
       {:error, reason} -> {:error, reason}
     end
   end
+
+  @doc """
+  Returns the name of the yt-dlp metadata file that the yt-dlp download writes in the
+  URL cache folder.
+  """
+  @spec yt_dlp_info_file_name() :: String.t()
+  def yt_dlp_info_file_name, do: @yt_dlp_info_file_name
+
+  # For a new URL, gallery-dl or the yt-dlp download write the post metadata next to
+  # the media. Thus a separate yt-dlp metadata run is not necessary before the
+  # download. merge_gallery_metadata/3 runs it only when the downloaded metadata does
+  # not give the author.
+  @spec fetch_or_defer(String.t(), String.t()) :: {:ok, Lolek.Post.t()} | {:error, term()}
+  defp fetch_or_defer(url, folder_path) do
+    if Application.fetch_env!(:lolek, :gallery_download_enabled) and
+         yt_dlp_metadata_source?(url) and not File.exists?(folder_path) do
+      {:ok, Lolek.Post.empty(url)}
+    else
+      fetch_and_cache(url, folder_path)
+    end
+  end
+
+  @spec yt_dlp_metadata_source?(String.t() | nil) :: boolean()
+  defp yt_dlp_metadata_source?(url) when is_binary(url) do
+    Lolek.Downloader.downloader_module(url) == :yt_dlp and
+      Lolek.Post.platform_from_url(url) != :bluesky
+  end
+
+  defp yt_dlp_metadata_source?(_url), do: false
 
   # Posts cached before the linked posts were fetched get them now.
   @spec enrich_cached(Lolek.Post.t(), String.t()) :: Lolek.Post.t()
@@ -62,15 +92,22 @@ defmodule Lolek.SourceMetadata do
   end
 
   @doc """
-  Merges the gallery-dl metadata (`info.json` files) of a downloaded gallery into the
-  post, fetches the linked posts, and caches the result.
+  Merges the downloaded metadata (the gallery-dl `info.json` files and the yt-dlp
+  `#{@yt_dlp_info_file_name}` file) into the post, fetches the linked posts, and
+  caches the result.
   """
   @spec merge_gallery_metadata(Lolek.Post.t(), String.t(), String.t()) :: Lolek.Post.t()
   def merge_gallery_metadata(%Lolek.Post{} = post, folder_path, gallery_dir) do
-    case read_gallery_post(gallery_dir) do
-      %Lolek.Post{} = gallery_post ->
+    downloaded_post =
+      gallery_dir
+      |> read_gallery_post()
+      |> Lolek.Post.merge(read_yt_dlp_info(folder_path, post))
+      |> add_missing_yt_dlp_metadata(post)
+
+    case downloaded_post do
+      %Lolek.Post{} = downloaded_post ->
         merged =
-          gallery_post
+          downloaded_post
           |> Lolek.Post.merge(post)
           |> finalize(post.url)
           |> Lolek.Post.Enricher.enrich()
@@ -80,6 +117,41 @@ defmodule Lolek.SourceMetadata do
 
       nil ->
         enrich_cached(post, folder_path)
+    end
+  end
+
+  # fetch_or_defer/2 gives an empty post for a new URL. When the downloaded metadata
+  # does not give the author, the yt-dlp metadata is fetched as before.
+  @spec add_missing_yt_dlp_metadata(Lolek.Post.t() | nil, Lolek.Post.t()) ::
+          Lolek.Post.t() | nil
+  defp add_missing_yt_dlp_metadata(downloaded_post, %Lolek.Post{url: url} = post) do
+    if deferred?(post) and yt_dlp_metadata_source?(url) and
+         match?(%Lolek.Post{author: nil}, downloaded_post || %Lolek.Post{}) do
+      case fetch_yt_dlp_post(url) do
+        {:ok, fetched} ->
+          Lolek.Post.merge(downloaded_post, fetched)
+
+        {:error, reason} ->
+          Logger.info("Could not fetch the yt-dlp metadata; reason: #{inspect(reason)}")
+          downloaded_post
+      end
+    else
+      downloaded_post
+    end
+  end
+
+  @spec deferred?(Lolek.Post.t()) :: boolean()
+  defp deferred?(%Lolek.Post{url: url} = post), do: post == Lolek.Post.empty(url)
+
+  # The yt-dlp download metadata replaces the yt-dlp metadata run only for the empty
+  # post of a new URL. A post from the cache keeps its data, as before.
+  @spec read_yt_dlp_info(String.t(), Lolek.Post.t()) :: Lolek.Post.t() | nil
+  defp read_yt_dlp_info(folder_path, post) do
+    with true <- deferred?(post),
+         {:ok, map} <- read_json(Path.join(folder_path, @yt_dlp_info_file_name)) do
+      Lolek.Post.YtDlp.parse(map)
+    else
+      _ -> nil
     end
   end
 

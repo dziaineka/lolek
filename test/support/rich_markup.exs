@@ -17,8 +17,8 @@ defmodule Lolek.Test.RichMarkup do
   defp block(%ExGram.Model.InputRichBlockBlockQuotation{blocks: blocks}),
     do: "<blockquote>#{render(blocks)}</blockquote>"
 
-  defp block(%ExGram.Model.InputRichBlockExpandableBlockQuotation{text: text}),
-    do: "<blockquote expandable>#{text(text)}</blockquote>"
+  defp block(%ExGram.Model.InputRichBlockExpandableBlockQuotation{blocks: blocks}),
+    do: "<blockquote expandable>#{render(blocks)}</blockquote>"
 
   defp block(%ExGram.Model.InputRichBlockCollage{blocks: blocks}),
     do: "<tg-collage>#{render(blocks)}</tg-collage>"

@@ -95,6 +95,139 @@ defmodule Lolek.SourceMetadataTest do
     assert ^post = Lolek.SourceMetadata.merge_gallery_metadata(post, tmp_dir, tmp_dir)
   end
 
+  @tag :tmp_dir
+  test "does not run yt-dlp before the download of a new URL", %{tmp_dir: tmp_dir} do
+    preserve_metadata_env(fn ->
+      calls_file = Path.join(tmp_dir, "calls")
+      bin_dir = Path.join(tmp_dir, "bin")
+      put_fake_yt_dlp(bin_dir, ~s(printf x >> "#{calls_file}"; printf '{}'))
+      put_metadata_env(bin_dir)
+      Application.put_env(:lolek, :gallery_download_enabled, true)
+
+      folder_path = Path.join(tmp_dir, "new")
+      url = "https://example.com/video"
+
+      assert {:ok, post} = Lolek.SourceMetadata.get_or_fetch(url, folder_path)
+      assert post == Lolek.Post.empty(url)
+      refute File.exists?(calls_file)
+      refute File.exists?(folder_path)
+
+      # An existing cache folder without the post file gets the metadata as before.
+      File.mkdir_p!(folder_path)
+
+      assert {:ok, %Lolek.Post{source: :yt_dlp}} =
+               Lolek.SourceMetadata.get_or_fetch(url, folder_path)
+
+      assert File.read!(calls_file) == "x"
+    end)
+  end
+
+  @tag :tmp_dir
+  test "reads the yt-dlp metadata that gallery-dl writes", %{tmp_dir: tmp_dir} do
+    preserve_metadata_env(fn ->
+      calls_file = Path.join(tmp_dir, "calls")
+      bin_dir = Path.join(tmp_dir, "bin")
+      put_fake_yt_dlp(bin_dir, ~s(printf x >> "#{calls_file}"; exit 1))
+      put_metadata_env(bin_dir)
+      Application.put_env(:lolek, :gallery_download_enabled, true)
+
+      gallery_dir = Path.join([tmp_dir, "gallery", "ytdl", "Coub"])
+      File.mkdir_p!(gallery_dir)
+
+      File.write!(
+        Path.join(gallery_dir, "info.json"),
+        Jason.encode!(%{
+          "category" => "ytdl",
+          "extractor_key" => "Coub",
+          "webpage_url" => "https://coub.com/view/5u5n1",
+          "title" => "The Matrix Moonwalk",
+          "uploader" => "Artem Loskutnikov",
+          "uploader_id" => "artyom.loskutnikov",
+          "view_count" => 10
+        })
+      )
+
+      url = "https://coub.com/view/5u5n1"
+
+      merged =
+        Lolek.SourceMetadata.merge_gallery_metadata(
+          Lolek.Post.empty(url),
+          tmp_dir,
+          Path.join(tmp_dir, "gallery")
+        )
+
+      assert merged.platform == :coub
+      assert merged.author.name == "Artem Loskutnikov"
+      assert merged.stats == %{views: 10}
+      assert merged.title == "The Matrix Moonwalk"
+      refute File.exists?(calls_file)
+    end)
+  end
+
+  @tag :tmp_dir
+  test "reads the metadata that the yt-dlp download writes", %{tmp_dir: tmp_dir} do
+    File.write!(
+      Path.join(tmp_dir, Lolek.SourceMetadata.yt_dlp_info_file_name()),
+      Jason.encode!(%{"title" => "Clip", "uploader" => "Uploader", "like_count" => 3})
+    )
+
+    post = Lolek.Post.empty("https://example.com/video")
+    merged = Lolek.SourceMetadata.merge_gallery_metadata(post, tmp_dir, Path.join(tmp_dir, "g"))
+
+    assert merged.author.name == "Uploader"
+    assert merged.stats == %{likes: 3}
+    assert merged.title == "Clip"
+  end
+
+  @tag :tmp_dir
+  test "keeps a cached post when the yt-dlp download writes metadata", %{tmp_dir: tmp_dir} do
+    File.write!(
+      Path.join(tmp_dir, Lolek.SourceMetadata.yt_dlp_info_file_name()),
+      Jason.encode!(%{"title" => "passthrough", "uploader" => "Uploader"})
+    )
+
+    # A post.json without "source" is read with the lowest priority (:cache).
+    post = %Lolek.Post{url: "https://example.com/video", title: "Cached title", text: "Caption"}
+
+    assert ^post =
+             Lolek.SourceMetadata.merge_gallery_metadata(post, tmp_dir, Path.join(tmp_dir, "g"))
+  end
+
+  @tag :tmp_dir
+  test "fetches the yt-dlp metadata when the downloaded metadata has no author", %{
+    tmp_dir: tmp_dir
+  } do
+    preserve_metadata_env(fn ->
+      calls_file = Path.join(tmp_dir, "calls")
+      bin_dir = Path.join(tmp_dir, "bin")
+
+      put_fake_yt_dlp(
+        bin_dir,
+        ~s(printf x >> "#{calls_file}"; printf '{"uploader":"Uploader","title":"Clip"}')
+      )
+
+      put_metadata_env(bin_dir)
+      Application.put_env(:lolek, :gallery_download_enabled, true)
+
+      gallery_dir = Path.join(tmp_dir, "gallery")
+      File.mkdir_p!(gallery_dir)
+      File.write!(Path.join(gallery_dir, "info.json"), Jason.encode!(%{"description" => "Text"}))
+
+      url = "https://example.com/video"
+
+      merged =
+        Lolek.SourceMetadata.merge_gallery_metadata(Lolek.Post.empty(url), tmp_dir, gallery_dir)
+
+      assert merged.author.name == "Uploader"
+      assert merged.text == "Text"
+      assert File.read!(calls_file) == "x"
+
+      # A post with metadata does not run yt-dlp again.
+      assert ^merged = Lolek.SourceMetadata.merge_gallery_metadata(merged, tmp_dir, gallery_dir)
+      assert File.read!(calls_file) == "x"
+    end)
+  end
+
   defp preserve_metadata_env(fun) do
     app_env = Map.new(@metadata_env_keys, &{&1, Application.fetch_env(:lolek, &1)})
     path = System.get_env("PATH")

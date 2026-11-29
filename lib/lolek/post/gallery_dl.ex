@@ -90,6 +90,8 @@ defmodule Lolek.Post.GalleryDl do
   def parse(%{"category" => "bluesky"} = m), do: bluesky(m)
   def parse(%{"category" => "tiktok"} = m), do: tiktok(m)
   def parse(%{"category" => "instagram"} = m), do: instagram(m)
+  # The ytdl extractor of gallery-dl writes the yt-dlp metadata.
+  def parse(%{"category" => "ytdl"} = m), do: Lolek.Post.YtDlp.parse(m)
   def parse(%{} = m), do: generic(m)
 
   @spec twitter(map()) :: Lolek.Post.t()

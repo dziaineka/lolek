@@ -23,6 +23,7 @@ RUN export MIX_OS_DEPS_COMPILE_PARTITION_COUNT=$(($(nproc) / 2)) && \
   mix deps.get --only prod
 
 COPY lib ./lib
+COPY rel ./rel
 
 RUN MIX_OS_DEPS_COMPILE_PARTITION_COUNT=$(($(nproc) / 2)) HEX_HTTP_TIMEOUT=120 MIX_ENV=prod mix release
 

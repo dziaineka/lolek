@@ -10,6 +10,9 @@ defmodule Lolek.File do
   @gallery_subdir "gallery"
   @media_manifest "media_manifest.json"
   @text_post_manifest "text_post.json"
+  # yt-dlp can leave these files next to the media: metadata (a failed playlist
+  # download writes `downloaded.info.json`) and incomplete downloads.
+  @not_media_extensions [".json", ".part", ".ytdl", ".temp", ".tmp"]
 
   @type ready_media_entry :: {tg_file_id :: String.t(), ext :: String.t()}
   @type sent_media_entry :: {ext :: String.t(), tg_file_id :: String.t()}
@@ -407,7 +410,7 @@ defmodule Lolek.File do
       {:ok, file_names} ->
         files =
           file_names
-          |> Enum.filter(&String.contains?(&1, @downloaded_name))
+          |> Enum.filter(&downloaded_media_name?/1)
           |> Enum.sort()
           |> Enum.map(&Path.join(folder_path, &1))
 
@@ -419,6 +422,12 @@ defmodule Lolek.File do
       _ ->
         :not_downloaded
     end
+  end
+
+  @spec downloaded_media_name?(String.t()) :: boolean()
+  defp downloaded_media_name?(file_name) do
+    extension = file_name |> Path.extname() |> String.downcase()
+    String.contains?(file_name, @downloaded_name) and extension not in @not_media_extensions
   end
 
   @spec command_timeout(atom()) :: pos_integer()

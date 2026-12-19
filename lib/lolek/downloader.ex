@@ -184,6 +184,9 @@ defmodule Lolek.Downloader do
               "--write-info-json",
               "-o",
               "infojson:" <> Path.join(output_path, yt_dlp_info_stem()),
+              # A post with many items is a playlist. Without this option,
+              # yt-dlp writes the playlist metadata to `downloaded.info.json`.
+              "--no-write-playlist-metafiles",
               "--format-sort",
               "+vcodec:h264,+acodec:aac",
               "--remux-video",

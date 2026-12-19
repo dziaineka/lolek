@@ -40,6 +40,7 @@ defmodule Lolek.DownloaderTest do
       no_playlist=0
       remux_video=
       info_json=0
+      no_playlist_metafiles=0
 
       while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -64,6 +65,9 @@ defmodule Lolek.DownloaderTest do
           --write-info-json)
             info_json=1
             ;;
+          --no-write-playlist-metafiles)
+            no_playlist_metafiles=1
+            ;;
         esac
 
         shift
@@ -73,6 +77,7 @@ defmodule Lolek.DownloaderTest do
       [ "$no_playlist" = "1" ] || exit 10
       [ "$remux_video" = "mp4" ] || exit 12
       [ "$info_json" = "1" ] || exit 13
+      [ "$no_playlist_metafiles" = "1" ] || exit 14
       printf video > "$output"
       """)
 

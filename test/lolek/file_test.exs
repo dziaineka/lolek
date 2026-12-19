@@ -189,6 +189,26 @@ defmodule Lolek.FileTest do
     end)
   end
 
+  @tag :tmp_dir
+  test "does not take the metadata of a failed download as media", %{tmp_dir: tmp_dir} do
+    File.write!(Path.join(tmp_dir, "downloaded.info.json"), "{}")
+    File.write!(Path.join(tmp_dir, "yt_dlp.info.json"), "{}")
+    File.write!(Path.join(tmp_dir, "downloaded.mp4.part"), "partial")
+    File.write!(Path.join(tmp_dir, "downloaded.mp4.ytdl"), "state")
+
+    assert {:ok, {:new_file, ^tmp_dir}} = Lolek.File.get_file_state(tmp_dir)
+  end
+
+  @tag :tmp_dir
+  test "finds the downloaded media next to the download metadata", %{tmp_dir: tmp_dir} do
+    downloaded_path = Path.join(tmp_dir, "downloaded.mp4")
+    File.write!(Path.join(tmp_dir, "downloaded.info.json"), "{}")
+    File.write!(downloaded_path, "video")
+
+    assert {:ok, {:downloaded_media, ^tmp_dir, [^downloaded_path]}} =
+             Lolek.File.get_file_state(tmp_dir)
+  end
+
   defp preserve_file_env(fun) do
     app_env = Map.new(@file_env_keys, &{&1, Application.fetch_env(:lolek, &1)})
     path = System.get_env("PATH")

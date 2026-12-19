@@ -37,6 +37,10 @@ defmodule Lolek.GalleryDownloader do
           "--write-info-json",
           "--range",
           "1-#{max_gallery_media()}",
+          # The download writes the text of a tweet without media to info.json, so
+          # read_text_post/1 does not need another gallery-dl run.
+          "-o",
+          "extractor.twitter.text-tweets=true",
           "-o",
           "extractor.ytdl.enabled=true",
           "-o",
@@ -82,6 +86,26 @@ defmodule Lolek.GalleryDownloader do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  @doc """
+  Reads the text of a post without media from the `info.json` files of a gallery-dl
+  download. The metadata must tell that the post has no media (`"count": 0`).
+  """
+  @spec read_text_post(String.t()) :: {:ok, String.t()} | :error
+  def read_text_post(gallery_dir) do
+    gallery_dir
+    |> Path.join("**/*.json")
+    |> Path.wildcard()
+    |> Enum.sort()
+    |> Enum.find_value(:error, fn json_path ->
+      with {:ok, content} <- File.read(json_path),
+           {:ok, %{"count" => 0} = metadata} <- Jason.decode(content) do
+        post_text(metadata)
+      else
+        _ -> nil
+      end
+    end)
   end
 
   @spec text_post_with_metadata(String.t(), [String.t()]) ::
@@ -217,7 +241,11 @@ defmodule Lolek.GalleryDownloader do
   defp media_message?(_message), do: false
 
   @spec message_text(term()) :: {:ok, String.t()} | nil
-  defp message_text([2, %{} = metadata]) do
+  defp message_text([2, %{} = metadata]), do: post_text(metadata)
+  defp message_text(_message), do: nil
+
+  @spec post_text(map()) :: {:ok, String.t()} | nil
+  defp post_text(metadata) do
     with {:ok, text} <- Enum.find_value(@text_post_fields, &extract_text_field(metadata, &1)) do
       text
       |> String.replace(["\r\n", "\r"], "\n")
@@ -228,8 +256,6 @@ defmodule Lolek.GalleryDownloader do
       end
     end
   end
-
-  defp message_text(_message), do: nil
 
   @spec repaired_media_files(String.t()) :: {:ok, [String.t()]} | {:error, term()}
   defp repaired_media_files(output_dir) do

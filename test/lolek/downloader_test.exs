@@ -486,6 +486,81 @@ defmodule Lolek.DownloaderTest do
   end
 
   @tag :tmp_dir
+  test "reads a text post from the download metadata without another gallery-dl run", %{
+    tmp_dir: tmp_dir
+  } do
+    preserve_download_env(fn ->
+      bin_dir = Path.join(tmp_dir, "bin")
+      File.mkdir_p!(bin_dir)
+
+      # The download writes info.json for a tweet without media. --dump-json fails.
+      write_script(bin_dir, "gallery-dl", """
+      #!/bin/sh
+      dest=
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --dump-json) exit 7 ;;
+          --dest) shift; dest="$1" ;;
+        esac
+        shift
+      done
+      mkdir -p "$dest/twitter/jack"
+      printf '{"content": "just setting up my twttr", "count": 0}' > "$dest/twitter/jack/info.json"
+      """)
+
+      write_script(bin_dir, "yt-dlp", "#!/bin/sh\necho 'should not be called' >&2\nexit 99")
+
+      set_gallery_env(bin_dir, true)
+
+      assert {:ok, {:text_post, ^tmp_dir, "just setting up my twttr"}} =
+               Lolek.Downloader.download("https://x.com/jack/status/20", {:new_file, tmp_dir})
+    end)
+  end
+
+  @tag :tmp_dir
+  test "does not use download metadata that has media as a text post", %{tmp_dir: tmp_dir} do
+    preserve_download_env(fn ->
+      bin_dir = Path.join(tmp_dir, "bin")
+      File.mkdir_p!(bin_dir)
+
+      # The metadata tells about 1 media file, but the download has no files.
+      write_script(bin_dir, "gallery-dl", """
+      #!/bin/sh
+      dest=
+      dump=
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --dump-json) dump=1 ;;
+          --dest) shift; dest="$1" ;;
+        esac
+        shift
+      done
+      if [ -n "$dump" ]; then
+        printf '[[2, {"content": "text"}], [3, "https://example.com/1.jpg", {}]]'
+        exit 0
+      fi
+      mkdir -p "$dest/twitter/jack"
+      printf '{"content": "text", "count": 1}' > "$dest/twitter/jack/info.json"
+      """)
+
+      write_script(bin_dir, "yt-dlp", """
+      #!/bin/sh
+      for arg in "$@"; do
+        if [ "$prev" = "-o" ]; then printf video > "$arg"; fi
+        prev="$arg"
+      done
+      """)
+
+      set_gallery_env(bin_dir, true)
+
+      assert {:ok, {:downloaded_media, ^tmp_dir, [file_path]}} =
+               Lolek.Downloader.download("https://x.com/jack/status/20", {:new_file, tmp_dir})
+
+      assert Path.basename(file_path) == "downloaded.mp4"
+    end)
+  end
+
+  @tag :tmp_dir
   test "falls back to yt-dlp when gallery-dl reports media it did not download", %{
     tmp_dir: tmp_dir
   } do

@@ -518,6 +518,12 @@ defmodule Lolek.ThreadsDownloader do
   @spec get(String.t(), [{String.t(), String.t()}]) ::
           {:ok, http_response()} | {:error, String.t()}
   defp get(url, headers) do
+    Lolek.PageCache.fetch({__MODULE__, url, headers}, fn -> fetch_page(url, headers) end)
+  end
+
+  @spec fetch_page(String.t(), [{String.t(), String.t()}]) ::
+          {:ok, http_response()} | {:error, String.t()}
+  defp fetch_page(url, headers) do
     all_headers = [{"user-agent", @threads_ua} | headers]
 
     case Req.get(url, headers: all_headers, max_redirects: 5) do

@@ -305,19 +305,24 @@ defmodule Lolek.YoutubePostDownloader do
   @spec get(String.t()) :: {:ok, http_response()} | {:error, String.t()}
   defp get(url) do
     with {:ok, normalized_url} <- normalize_url(url) do
-      case Req.get(normalized_url,
-             headers: [{"user-agent", @user_agent}],
-             max_redirects: 5
-           ) do
-        {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
-          {:ok, %{status: status, body: to_string(body)}}
+      Lolek.PageCache.fetch({__MODULE__, normalized_url}, fn -> fetch_page(normalized_url) end)
+    end
+  end
 
-        {:ok, %Req.Response{status: status}} ->
-          {:error, "HTTP GET failed with status #{status}"}
+  @spec fetch_page(String.t()) :: {:ok, http_response()} | {:error, String.t()}
+  defp fetch_page(normalized_url) do
+    case Req.get(normalized_url,
+           headers: [{"user-agent", @user_agent}],
+           max_redirects: 5
+         ) do
+      {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
+        {:ok, %{status: status, body: to_string(body)}}
 
-        {:error, exception} ->
-          {:error, format_error(exception)}
-      end
+      {:ok, %Req.Response{status: status}} ->
+        {:error, "HTTP GET failed with status #{status}"}
+
+      {:error, exception} ->
+        {:error, format_error(exception)}
     end
   end
 

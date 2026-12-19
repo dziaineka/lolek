@@ -264,8 +264,11 @@ defmodule Lolek.Handler do
     log_url = Lolek.Url.normalize_for_log(url)
     started_at = System.monotonic_time()
 
-    timed_step("total", log_url, fn ->
-      do_process_url(chat_id, url, log_url, requester_name, send_context, started_at)
+    # The metadata and the download read the same page.
+    Lolek.PageCache.scope(fn ->
+      timed_step("total", log_url, fn ->
+        do_process_url(chat_id, url, log_url, requester_name, send_context, started_at)
+      end)
     end)
   end
 

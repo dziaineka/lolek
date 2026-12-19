@@ -21,11 +21,28 @@ defmodule Lolek.Converter do
     {:ok, another_file_state}
   end
 
+  # A video encode uses many CPU threads, so the videos are prepared one after another.
+  # The other files are prepared in parallel, at the same time as the videos.
   @spec prepare_media_files(String.t(), [String.t()]) :: {[String.t()], [term()]}
   defp prepare_media_files(cache_root, files) do
+    {videos, other_files} = Enum.split_with(files, &Lolek.GalleryDownloader.video_file?/1)
+
+    results =
+      [videos | Enum.map(other_files, &[&1])]
+      |> Enum.reject(&(&1 == []))
+      |> Lolek.ProcessingDeadline.parallel_map(
+        fn job -> Enum.map(job, &{&1, prepare_media_file(cache_root, &1)}) end,
+        System.schedulers_online()
+      )
+      |> Enum.flat_map(fn
+        {:error, :processing_deadline_exceeded} -> []
+        job_results -> job_results
+      end)
+      |> Map.new()
+
     files
     |> Enum.reduce({[], []}, fn file_path, {prepared_files, errors} ->
-      case prepare_media_file(cache_root, file_path) do
+      case Map.get(results, file_path, {:error, :processing_deadline_exceeded}) do
         {:ok, prepared_path} ->
           {[prepared_path | prepared_files], errors}
 

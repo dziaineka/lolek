@@ -9,6 +9,8 @@ defmodule Lolek.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
+      # The Mix tasks in lib/mix/tasks use Mix.
+      dialyzer: [plt_add_apps: [:mix]],
       # test_helper.exs loads the test support files.
       test_ignore_filters: [&String.starts_with?(&1, "test/support/")]
     ]

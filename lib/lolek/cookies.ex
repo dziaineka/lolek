@@ -22,12 +22,28 @@ defmodule Lolek.Cookies do
     {:tiktok, ["tiktok.com"], ["sessionid", "sid_tt"]}
   ]
 
-  # An uploaded file keeps only the cookies of these sites. A browser export can have
-  # the sessions of all sites, for example of a bank.
-  @supported_domains ~w(instagram.com x.com twitter.com youtube.com google.com facebook.com
+  # A cleaned file keeps only the cookies of these sites. A browser export can have the
+  # sessions of all sites, for example of a bank. google.com is not in the list: its
+  # cookies give access to the whole Google account (Gmail, Drive), and yt-dlp signs in
+  # to YouTube with the youtube.com cookies.
+  @supported_domains ~w(instagram.com x.com twitter.com youtube.com facebook.com
                         tiktok.com threads.com threads.net bsky.app coub.com)
 
+  @platform_names %{
+    instagram: "Instagram",
+    twitter: "X",
+    youtube: "YouTube",
+    facebook: "Facebook",
+    tiktok: "TikTok"
+  }
+
   @type tool :: :gallery_dl | :yt_dlp
+  @type clean_result :: %{
+          content: String.t(),
+          logins: %{atom() => login_state()},
+          kept: non_neg_integer(),
+          removed: non_neg_integer()
+        }
   @type install_result :: %{
           logins: %{atom() => login_state()},
           kept: non_neg_integer(),
@@ -105,31 +121,50 @@ defmodule Lolek.Cookies do
   def state_dir_name, do: @state_dir
 
   @doc """
-  Checks a cookies file in the Netscape format and installs it as the uploaded cookies
-  file. Only the cookies of the supported sites are kept. Returns the login state of
-  each platform in the file and the number of kept and removed cookies.
+  Checks a cookies file in the Netscape format and keeps only the cookies of the
+  supported sites. Returns the new file content, the login state of each platform, and
+  the number of kept and removed cookies.
   """
-  @spec install(binary()) :: {:ok, install_result()} | {:error, String.t()}
-  def install(content) when byte_size(content) > @max_file_size,
+  @spec clean(binary()) :: {:ok, clean_result()} | {:error, String.t()}
+  def clean(content) when byte_size(content) > @max_file_size,
     do: {:error, "The file is too large (maximum #{div(@max_file_size, 1000)} KB)."}
 
-  def install(content) do
+  def clean(content) do
     with true <- String.valid?(content) || {:error, "The file is not a text file."},
          {lines, removed} = supported_lines(content),
-         [_ | _] = cookies <- parse(Enum.join(lines, "\n")),
-         :ok <- write_atomically(uploaded_path(), Enum.join([@magic_line | lines], "\n") <> "\n") do
+         [_ | _] = cookies <- parse(Enum.join(lines, "\n")) do
       {:ok,
        %{
+         content: Enum.join([@magic_line | lines], "\n") <> "\n",
          logins: login_states(cookies, DateTime.utc_now()),
          kept: length(cookies),
          removed: removed
        }}
     else
       [] -> {:error, "The file has no cookies of the supported sites in the Netscape format."}
-      {:error, reason} when is_binary(reason) -> {:error, reason}
-      {:error, reason} -> {:error, "Could not save the file: #{inspect(reason)}"}
+      {:error, reason} -> {:error, reason}
     end
   end
+
+  @doc """
+  Cleans a cookies file with `clean/1` and installs it as the uploaded cookies file.
+  """
+  @spec install(binary()) :: {:ok, install_result()} | {:error, String.t()}
+  def install(content) do
+    with {:ok, result} <- clean(content) do
+      case write_file(uploaded_path(), result.content) do
+        :ok -> {:ok, Map.delete(result, :content)}
+        {:error, reason} -> {:error, "Could not save the file: #{inspect(reason)}"}
+      end
+    end
+  end
+
+  @doc """
+  Writes a cookies file that only the owner can read. Another process never reads a
+  partly written file.
+  """
+  @spec write_file(String.t(), String.t()) :: :ok | {:error, term()}
+  def write_file(path, content), do: write_atomically(path, content)
 
   # Returns the cookie lines of the supported sites and the number of other cookies.
   @spec supported_lines(String.t()) :: {[String.t()], non_neg_integer()}
@@ -162,6 +197,28 @@ defmodule Lolek.Cookies do
     end)
     |> login_states(now)
   end
+
+  @doc """
+  Describes the login state of each platform, one line for each platform, for
+  example `"- Instagram: valid until 2027-06-28."`.
+  """
+  @spec login_lines(%{atom() => login_state()}) :: [String.t()]
+  def login_lines(logins) do
+    logins
+    |> Enum.sort_by(fn {platform, _state} -> platform_name(platform) end)
+    |> Enum.map(fn {platform, state} -> "- #{platform_name(platform)}: #{login_text(state)}" end)
+  end
+
+  @spec login_text(login_state()) :: String.t()
+  defp login_text({:ok, nil}), do: "session cookie, no expiry date."
+  defp login_text({:ok, at}), do: "valid until #{Date.to_string(at)}."
+  defp login_text({:expires_soon, at}), do: "expires soon, on #{Date.to_string(at)}."
+
+  defp login_text({:expired, at}),
+    do: "EXPIRED on #{Date.to_string(at)}. Export the cookies again."
+
+  @spec platform_name(atom()) :: String.t()
+  defp platform_name(platform), do: Map.get(@platform_names, platform, to_string(platform))
 
   @doc "Reads the cookies of a file in the Netscape format. Other lines are ignored."
   @spec parse(String.t()) :: [cookie()]

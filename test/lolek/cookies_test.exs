@@ -22,12 +22,13 @@ defmodule Lolek.CookiesTest do
             cookie_line("#HttpOnly_.x.com", "auth_token", future),
             cookie_line(".bank.example", "session", future),
             cookie_line(".allegro.pl", "parcel", 0),
+            cookie_line("mail.google.com", "SID", future),
             "not a cookie line"
           ],
           "\r\n"
         )
 
-      assert {:ok, %{kept: 2, removed: 2, logins: logins}} = Lolek.Cookies.install(content)
+      assert {:ok, %{kept: 2, removed: 3, logins: logins}} = Lolek.Cookies.install(content)
       assert %{instagram: {:ok, %DateTime{}}, twitter: {:ok, %DateTime{}}} = logins
 
       saved = File.read!(Lolek.Cookies.uploaded_path())
@@ -36,6 +37,7 @@ defmodule Lolek.CookiesTest do
       assert saved =~ "auth_token"
       refute saved =~ "bank.example"
       refute saved =~ "allegro.pl"
+      refute saved =~ "google.com"
       refute saved =~ "\r"
       assert File.stat!(Lolek.Cookies.uploaded_path()).mode |> Bitwise.band(0o777) == 0o600
     end

@@ -75,13 +75,15 @@ defmodule Lolek do
           {:ok, [{String.t(), String.t()}]} | {:error, term()}
   defp send_rich_post(chat_id, items, context, details?) do
     items = visual_media_first(items)
+    # The send and the edit with the processing time use the same media options.
+    options_list = Enum.map(items, fn {source, ext} -> media_options(source, ext) end)
     post = Keyword.get(context, :post)
     build_opts = [details: details?, requester: requester_caption(context)]
     options = send_options(items, context)
 
     result =
       with_media_sources(Enum.map(items, &elem(&1, 0)), context, fn sources ->
-        media = rich_media(items, sources)
+        media = rich_media(items, sources, options_list)
 
         send_with_remote_media_fallback(
           post,
@@ -93,7 +95,16 @@ defmodule Lolek do
     case result do
       {:ok, {%ExGram.Model.Message{} = message, used_opts}} ->
         entries = extract_file_entries(items, message, post, used_opts)
-        refresh_after_send(chat_id, message, post, items, entries, used_opts, context)
+
+        refresh_after_send(
+          chat_id,
+          message,
+          post,
+          {items, options_list},
+          entries,
+          used_opts,
+          context
+        )
 
         Lolek.PrivateMedia.attach(
           chat_id,
@@ -171,12 +182,12 @@ defmodule Lolek do
 
   defp remote_media?(nil), do: false
 
-  @spec rich_media([media_item()], [term()]) :: [Lolek.RichPost.media()]
-  defp rich_media(items, sources) do
-    items
-    |> Enum.zip(sources)
-    |> Enum.map(fn {{source, ext}, prepared_source} ->
-      %{source: prepared_source, ext: ext, options: media_options(source, ext)}
+  @spec rich_media([media_item()], [term()], [keyword()]) :: [Lolek.RichPost.media()]
+  defp rich_media(items, sources, options_list) do
+    [items, sources, options_list]
+    |> Enum.zip()
+    |> Enum.map(fn {{_source, ext}, prepared_source, options} ->
+      %{source: prepared_source, ext: ext, options: options}
     end)
   end
 
@@ -254,15 +265,15 @@ defmodule Lolek do
           integer(),
           ExGram.Model.Message.t(),
           Lolek.Post.t() | nil,
-          [media_item()],
+          {[media_item()], [keyword()]},
           [{String.t(), String.t()}],
           keyword(),
           keyword()
         ) :: :ok
-  defp refresh_after_send(chat_id, message, post, items, entries, build_opts, context) do
+  defp refresh_after_send(chat_id, message, post, media_items, entries, build_opts, context) do
     with %ExGram.Model.Message{message_id: message_id} when is_integer(message_id) <- message,
          requester when is_binary(requester) <- requester_caption(context),
-         {:ok, media} <- refreshed_media(items, entries) do
+         {:ok, media} <- refreshed_media(media_items, entries) do
       {rich_message, _media_indexes} =
         Lolek.RichPost.build(post, media, Keyword.put(build_opts, :requester, requester))
 
@@ -285,20 +296,20 @@ defmodule Lolek do
     end
   end
 
-  @spec refreshed_media([media_item()], [{String.t(), String.t()}]) ::
+  @spec refreshed_media({[media_item()], [keyword()]}, [{String.t(), String.t()}]) ::
           {:ok, [Lolek.RichPost.media()]} | :error
-  defp refreshed_media([], _entries), do: {:ok, []}
+  defp refreshed_media({[], _options_list}, _entries), do: {:ok, []}
 
-  defp refreshed_media(items, entries) when length(items) == length(entries) do
+  defp refreshed_media({items, options_list}, entries) when length(items) == length(entries) do
     {:ok,
-     items
-     |> Enum.zip(entries)
-     |> Enum.map(fn {{source, ext}, {_ext, file_id}} ->
-       %{source: file_id, ext: ext, options: media_options(source, ext)}
+     [items, entries, options_list]
+     |> Enum.zip()
+     |> Enum.map(fn {{_source, ext}, {_ext, file_id}, options} ->
+       %{source: file_id, ext: ext, options: options}
      end)}
   end
 
-  defp refreshed_media(_items, _entries), do: :error
+  defp refreshed_media(_media_items, _entries), do: :error
 
   @spec with_media_sources([media_source()], keyword(), ([term()] -> term())) :: term()
   defp with_media_sources(sources, context, fun) do
@@ -506,15 +517,17 @@ defmodule Lolek do
 
   @spec video_options(String.t()) :: keyword()
   defp video_options(file_path) do
-    size =
-      case Lolek.File.get_video_width_and_height(file_path) do
-        {:ok, {width, height}} -> [width: width, height: height]
-        _ -> []
-      end
+    case Lolek.File.probe_video(file_path) do
+      {:ok, probe} ->
+        size =
+          if is_integer(probe.width) and is_integer(probe.height),
+            do: [width: probe.width, height: probe.height],
+            else: []
 
-    case Lolek.File.get_video_duration(file_path) do
-      {:ok, duration} -> size ++ [duration: duration]
-      _ -> size
+        if is_integer(probe.duration), do: size ++ [duration: probe.duration], else: size
+
+      :error ->
+        []
     end
   end
 

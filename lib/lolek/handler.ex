@@ -54,6 +54,30 @@ defmodule Lolek.Handler do
         },
         context
       ) do
+    # A file from the admin is a cookies upload, also when it has a caption.
+    if Lolek.CookieUpload.upload?(message) do
+      Lolek.CookieUpload.install(message)
+    else
+      handle_text_update(text, chat_id, from, message, context)
+    end
+  end
+
+  def handle({:message, %ExGram.Model.Message{} = message}, _context) do
+    if Lolek.CookieUpload.upload?(message), do: Lolek.CookieUpload.install(message), else: :ok
+  end
+
+  def handle(_, _context) do
+    :ok
+  end
+
+  @spec handle_text_update(
+          String.t(),
+          integer(),
+          ExGram.Model.User.t() | nil,
+          ExGram.Model.Message.t(),
+          ExGram.Cnt.t()
+        ) :: term()
+  defp handle_text_update(text, chat_id, from, message, context) do
     with_fresh_message(message, fn ->
       result =
         with_processing_deadline(message, fn ->
@@ -65,10 +89,6 @@ defmodule Lolek.Handler do
 
       maybe_react_to_failure(message, result)
     end)
-  end
-
-  def handle(_, _context) do
-    :ok
   end
 
   @spec deliver_private_media(ExGram.Model.Message.t(), String.t(), ExGram.Cnt.t()) ::

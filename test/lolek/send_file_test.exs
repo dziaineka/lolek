@@ -16,6 +16,12 @@ defmodule Lolek.SendFileTest do
     def delete_message(chat_id, message_id), do: respond({:delete_message, chat_id, message_id})
 
     @impl true
+    def send_message(chat_id, text, options), do: respond({:send_message, chat_id, text, options})
+
+    @impl true
+    def download_file(file_id), do: respond({:download_file, file_id})
+
+    @impl true
     def send_video(chat_id, file_id, options),
       do: respond({:send_video, chat_id, file_id, options})
 
@@ -75,6 +81,14 @@ defmodule Lolek.SendFileTest do
 
     @impl true
     def delete_message(_chat_id, _message_id),
+      do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
+
+    @impl true
+    def send_message(_chat_id, _text, _options),
+      do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
+
+    @impl true
+    def download_file(_file_id),
       do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
 
     @impl true

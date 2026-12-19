@@ -229,12 +229,15 @@ defmodule Lolek.SourceMetadata do
 
   @spec fetch_yt_dlp_post(String.t()) :: {:ok, Lolek.Post.t()} | {:error, term()}
   defp fetch_yt_dlp_post(url) do
-    case Lolek.Command.run(
-           "yt-dlp",
-           yt_dlp_cookies_args() ++
-             ["--dump-single-json", "--skip-download", "--no-playlist", url],
-           timeout: command_timeout(:download_command_timeout_seconds)
-         ) do
+    cookies_args = Lolek.Cookies.yt_dlp_args()
+
+    "yt-dlp"
+    |> Lolek.Command.run(
+      cookies_args ++ ["--dump-single-json", "--skip-download", "--no-playlist", url],
+      timeout: command_timeout(:download_command_timeout_seconds)
+    )
+    |> Lolek.Cookies.report_failure(cookies_args, url)
+    |> case do
       {:ok, result} ->
         result
         |> Keyword.get(:stdout, [])
@@ -307,18 +310,5 @@ defmodule Lolek.SourceMetadata do
     :lolek
     |> Application.fetch_env!(config_key)
     |> :timer.seconds()
-  end
-
-  @spec yt_dlp_cookies_args() :: [String.t()]
-  defp yt_dlp_cookies_args do
-    case Application.fetch_env!(:lolek, :yt_dlp_cookies_file) do
-      path when is_binary(path) ->
-        writable = Path.join(System.tmp_dir!(), "yt_dlp_cookies.txt")
-        unless File.exists?(writable), do: File.copy!(path, writable)
-        ["--cookies", writable]
-
-      nil ->
-        []
-    end
   end
 end

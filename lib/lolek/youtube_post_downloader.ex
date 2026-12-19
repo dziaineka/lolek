@@ -272,8 +272,10 @@ defmodule Lolek.YoutubePostDownloader do
 
   @spec download_video(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   defp download_video(url, output_stem) do
+    cookies_args = Lolek.Cookies.yt_dlp_args()
+
     args =
-      yt_dlp_cookies_args() ++
+      cookies_args ++
         [
           "--format-sort",
           "+vcodec:h264,+acodec:aac",
@@ -287,7 +289,10 @@ defmodule Lolek.YoutubePostDownloader do
           url
         ]
 
-    case Lolek.Command.run("yt-dlp", args, timeout: command_timeout()) do
+    "yt-dlp"
+    |> Lolek.Command.run(args, timeout: command_timeout())
+    |> Lolek.Cookies.report_failure(cookies_args, url)
+    |> case do
       {:ok, _result} ->
         file_path = output_stem <> ".mp4"
 
@@ -332,19 +337,6 @@ defmodule Lolek.YoutubePostDownloader do
       {"user-agent", @user_agent},
       {"accept", "image/avif,image/webp,image/*,*/*;q=0.8"}
     ]
-  end
-
-  @spec yt_dlp_cookies_args() :: [String.t()]
-  defp yt_dlp_cookies_args do
-    case Application.fetch_env!(:lolek, :yt_dlp_cookies_file) do
-      path when is_binary(path) ->
-        writable = Path.join(System.tmp_dir!(), "yt_dlp_cookies.txt")
-        unless File.exists?(writable), do: File.copy!(path, writable)
-        ["--cookies", writable]
-
-      nil ->
-        []
-    end
   end
 
   @spec max_download_file_size() :: String.t()

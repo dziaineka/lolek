@@ -174,10 +174,11 @@ defmodule Lolek.Downloader do
 
       :yt_dlp ->
         output_file_path = Path.join(output_path, @downloaded_name)
+        cookies_args = Lolek.Cookies.yt_dlp_args()
 
-        Lolek.Command.run(
-          "yt-dlp",
-          yt_dlp_cookies_args() ++
+        "yt-dlp"
+        |> Lolek.Command.run(
+          cookies_args ++
             [
               # The metadata of the post, for Lolek.SourceMetadata.
               "--write-info-json",
@@ -196,25 +197,13 @@ defmodule Lolek.Downloader do
             ],
           timeout: command_timeout(:download_command_timeout_seconds)
         )
+        |> Lolek.Cookies.report_failure(cookies_args, url)
     end
   end
 
   @spec yt_dlp_info_stem() :: String.t()
   defp yt_dlp_info_stem do
     Path.basename(Lolek.SourceMetadata.yt_dlp_info_file_name(), ".info.json")
-  end
-
-  @spec yt_dlp_cookies_args() :: [String.t()]
-  defp yt_dlp_cookies_args do
-    case Application.fetch_env!(:lolek, :yt_dlp_cookies_file) do
-      path when is_binary(path) ->
-        writable = Path.join(System.tmp_dir!(), "yt_dlp_cookies.txt")
-        unless File.exists?(writable), do: File.copy!(path, writable)
-        ["--cookies", writable]
-
-      nil ->
-        []
-    end
   end
 
   @spec max_download_file_size() :: String.t()
@@ -266,7 +255,7 @@ defmodule Lolek.Downloader do
   defp probe_formats(url) do
     case Lolek.Command.run(
            "yt-dlp",
-           yt_dlp_cookies_args() ++
+           Lolek.Cookies.yt_dlp_args() ++
              [
                "--simulate",
                "--ignore-no-formats-error",

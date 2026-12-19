@@ -139,7 +139,10 @@ defmodule Lolek.FileCleaner do
   defp cache_entries(downloads_dir) do
     case File.ls(downloads_dir) do
       {:ok, entries} ->
-        Enum.map(entries, fn name ->
+        # The state folder (uploaded cookies) is not a cache entry.
+        entries
+        |> Enum.reject(&(&1 == Lolek.Cookies.state_dir_name()))
+        |> Enum.map(fn name ->
           path = Path.join(downloads_dir, name)
 
           %{

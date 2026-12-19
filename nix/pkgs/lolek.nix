@@ -8,7 +8,7 @@ let
   lib = pkgs.lib;
   mixBuilders = import ./mix-builders.nix { inherit pkgs; };
   inherit (mixBuilders) fetchMixDeps mixRelease;
-  version = "6.3.0";
+  version = "6.3.1";
   mkLolek =
     {
       curl ? pkgs.curl,

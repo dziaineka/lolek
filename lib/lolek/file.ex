@@ -22,61 +22,27 @@ defmodule Lolek.File do
           | {:sent_media, cache_root :: String.t(), [sent_media_entry()]}
           | {:text_post, cache_root :: String.t(), text :: String.t()}
 
-  @spec get_video_width_and_height(String.t()) :: :error | {:ok, {integer(), integer()}}
-  def get_video_width_and_height(file_path) do
-    case Lolek.Command.run(
-           "ffprobe",
-           [
-             "-v",
-             "error",
-             "-select_streams",
-             "v",
-             "-show_entries",
-             "stream=width,height",
-             "-of",
-             "csv=p=0:s=x",
-             file_path
-           ],
-           timeout: command_timeout(:probe_command_timeout_seconds)
-         ) do
-      {:ok, result} ->
-        # Extract stdout regardless of stderr warnings
-        stdout_data = Keyword.get(result, :stdout, [])
-        dimensions = stdout_data |> IO.iodata_to_binary() |> String.trim()
+  @type video_probe :: %{
+          duration: integer() | nil,
+          width: integer() | nil,
+          height: integer() | nil,
+          video_codec: String.t() | nil,
+          audio_codec: String.t() | nil
+        }
 
-        case Regex.run(~r/(\d+)x(\d+)/, dimensions) do
-          [_, width_str, height_str] ->
-            width = String.to_integer(width_str)
-            height = String.to_integer(height_str)
-            {:ok, {width, height}}
-
-          nil ->
-            Logger.warning(
-              "Could not parse dimensions from ffprobe output: #{inspect(dimensions)}"
-            )
-
-            :error
-        end
-
-      {:error, reason} ->
-        Logger.warning("Error running ffprobe: #{inspect(reason)}")
-        :error
-    end
-  rescue
-    error ->
-      Logger.warning("Exception when getting video dimensions: #{inspect(error)}")
-      :error
-  end
-
-  @spec get_video_duration(String.t()) :: :error | {:ok, integer()}
-  def get_video_duration(file_path) do
+  @doc """
+  Reads the duration, the size, and the codecs of a video with one ffprobe run. The
+  values from the first video stream and the first audio stream are used.
+  """
+  @spec probe_video(String.t()) :: :error | {:ok, video_probe()}
+  def probe_video(file_path) do
     case Lolek.Command.run(
            "ffprobe",
            [
              "-v",
              "error",
              "-show_entries",
-             "stream=codec_type,duration:format=duration",
+             "stream=codec_type,codec_name,width,height,duration:format=duration",
              "-of",
              "json",
              file_path
@@ -88,57 +54,72 @@ defmodule Lolek.File do
         stdout_data = Keyword.get(result, :stdout, [])
         raw_probe = stdout_data |> IO.iodata_to_binary() |> String.trim()
 
-        case parse_video_duration(raw_probe) do
-          {:ok, duration} ->
-            {:ok, duration}
+        case Jason.decode(raw_probe) do
+          {:ok, probe} when is_map(probe) ->
+            {:ok, parse_video_probe(probe)}
 
-          :error ->
-            Logger.warning("Could not parse duration from ffprobe output: #{inspect(raw_probe)}")
-
+          _ ->
+            Logger.warning("Could not parse ffprobe output: #{inspect(raw_probe)}")
             :error
         end
 
       {:error, reason} ->
-        Logger.warning("Error when determining duration: #{inspect(reason)}")
+        Logger.warning("Error running ffprobe: #{inspect(reason)}")
         :error
     end
   rescue
     error ->
-      Logger.warning("Exception when determining duration: #{inspect(error)}")
+      Logger.warning("Exception when probing video: #{inspect(error)}")
       :error
   end
 
-  @spec parse_video_duration(String.t()) :: :error | {:ok, integer()}
-  defp parse_video_duration(raw_probe) do
-    case Jason.decode(raw_probe) do
-      {:ok, probe} when is_map(probe) ->
-        format_duration =
-          probe
-          |> Map.get("format", %{})
-          |> Map.get("duration")
+  @spec get_video_duration(String.t()) :: :error | {:ok, integer()}
+  def get_video_duration(file_path) do
+    case probe_video(file_path) do
+      {:ok, %{duration: duration}} when is_integer(duration) ->
+        {:ok, duration}
 
-        [
-          first_stream_duration(probe, "video"),
-          format_duration,
-          first_stream_duration(probe, "audio")
-        ]
-        |> Enum.find_value(:error, &parse_duration/1)
+      {:ok, _probe} ->
+        Logger.warning("Could not find the duration of #{Path.basename(file_path)}")
+        :error
 
-      _ ->
+      :error ->
         :error
     end
   end
 
-  @spec first_stream_duration(map(), String.t()) :: nil | String.t()
-  defp first_stream_duration(probe, codec_type) do
-    probe
-    |> Map.get("streams", [])
-    |> Enum.find(&(Map.get(&1, "codec_type") == codec_type))
-    |> case do
-      %{"duration" => duration} -> duration
-      _ -> nil
-    end
+  @spec parse_video_probe(map()) :: video_probe()
+  defp parse_video_probe(probe) do
+    streams = Map.get(probe, "streams", [])
+    streams = if is_list(streams), do: streams, else: []
+    video = first_stream(streams, "video")
+    audio = first_stream(streams, "audio")
+    format_duration = probe |> Map.get("format", %{}) |> Map.get("duration")
+
+    %{
+      duration:
+        Enum.find_value([video["duration"], format_duration, audio["duration"]], fn duration ->
+          with {:ok, duration} <- parse_duration(duration), do: duration
+        end),
+      width: integer_value(video["width"]),
+      height: integer_value(video["height"]),
+      video_codec: string_value(video["codec_name"]),
+      audio_codec: string_value(audio["codec_name"])
+    }
   end
+
+  @spec first_stream([term()], String.t()) :: map()
+  defp first_stream(streams, codec_type) do
+    Enum.find(streams, %{}, &match?(%{"codec_type" => ^codec_type}, &1))
+  end
+
+  @spec integer_value(term()) :: integer() | nil
+  defp integer_value(value) when is_integer(value), do: value
+  defp integer_value(_value), do: nil
+
+  @spec string_value(term()) :: String.t() | nil
+  defp string_value(value) when is_binary(value), do: value
+  defp string_value(_value), do: nil
 
   @spec parse_duration(term()) :: nil | {:ok, integer()}
   defp parse_duration(raw_duration) when is_binary(raw_duration) do

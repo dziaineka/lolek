@@ -632,6 +632,49 @@ defmodule Lolek.SendFileTest do
       assert markup(rich_message) =~ ~r{<footer>alice requested, processed in \d+\.\ds</footer>}
     end
 
+    test "probes a video one time for the send and the edit" do
+      respond_with(fn
+        {:send_rich_message, _, _, _}, _attempt -> {:ok, rich_response([video_block("new-id")])}
+        {:edit_message_text, _, _, _}, _attempt -> {:ok, rich_response([video_block("new-id")])}
+      end)
+
+      Application.put_env(:lolek, :post_requester_caption, true)
+      file_path = tmp_file("downloaded.mp4", "media")
+      bin_dir = Path.join(Path.dirname(file_path), "bin")
+      probe_log = Path.join(bin_dir, "ffprobe.log")
+      File.mkdir_p!(bin_dir)
+
+      File.write!(Path.join(bin_dir, "ffprobe"), """
+      #!/bin/sh
+      echo run >> "#{probe_log}"
+      printf '{"streams":[{"codec_type":"video","width":640,"height":360,"duration":"12.2"}],"format":{}}'
+      """)
+
+      File.chmod!(Path.join(bin_dir, "ffprobe"), 0o755)
+      path = System.get_env("PATH")
+      System.put_env("PATH", bin_dir <> ":" <> path)
+      on_exit(fn -> System.put_env("PATH", path) end)
+
+      context = [requester_name: "alice", started_at: System.monotonic_time()]
+
+      assert {:ok, {:sent_media, _, [{".mp4", "new-id"}]}} =
+               Lolek.send_file(
+                 123,
+                 {:prepared_media, Path.dirname(file_path), [file_path]},
+                 context
+               )
+
+      assert_receive {:send_rich_message, 123, sent_message, _}
+      assert_receive {:edit_message_text, 123, 77, [rich_message: edited_message]}
+
+      for rich_message <- [sent_message, edited_message] do
+        assert [%ExGram.Model.InputMediaVideo{width: 640, height: 360, duration: 12}] =
+                 input_media(rich_message)
+      end
+
+      assert File.read!(probe_log) == "run\n"
+    end
+
     test "does not edit the message when the requester line is off" do
       respond_with(fn _call, _attempt -> {:ok, rich_response([video_block("new-id")])} end)
       file_path = tmp_file("downloaded.mp4", "media")

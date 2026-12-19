@@ -40,6 +40,8 @@ defmodule Lolek.ConverterTest do
 
       assert File.read!(prepared_path) == "encoded"
       refute File.exists?(file_path)
+      # One probe gives the strategy and the target bitrates.
+      assert bin_dir |> Path.join("ffprobe.log") |> File.read!() == "run\n"
     end)
   end
 
@@ -879,13 +881,12 @@ defmodule Lolek.ConverterTest do
   end
 
   defp put_video_probe(bin_dir, duration, codec, audio_codec \\ "aac") do
+    # Each run is written to ffprobe.log, so tests can count the runs.
     put_fake_executable(bin_dir, "ffprobe", """
+    echo run >> "#{Path.join(bin_dir, "ffprobe.log")}"
     case "$*" in
-      *stream=codec_type,duration*)
-        printf '{"streams":[{"codec_type":"video","duration":"#{duration}"}],"format":{}}\\n'
-        ;;
-      *stream=codec_type,codec_name*)
-        printf '{"streams":[{"codec_type":"video","codec_name":"#{codec}"},{"codec_type":"audio","codec_name":"#{audio_codec}"}]}\\n'
+      *stream=codec_type,codec_name,width,height,duration*)
+        printf '{"streams":[{"codec_type":"video","codec_name":"#{codec}","width":1280,"height":720,"duration":"#{duration}"},{"codec_type":"audio","codec_name":"#{audio_codec}"}],"format":{}}\\n'
         ;;
       *)
         exit 1

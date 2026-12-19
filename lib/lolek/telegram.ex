@@ -15,6 +15,20 @@ defmodule Lolek.Telegram do
   @callback send_photo(integer(), String.t(), keyword()) :: {:ok, term()} | {:error, term()}
   @callback send_media_group(integer(), [struct()], keyword()) :: {:ok, term()} | {:error, term()}
   @callback delete_message(integer(), integer()) :: {:ok, term()} | {:error, term()}
+  @callback send_message(integer(), String.t(), keyword()) :: {:ok, term()} | {:error, term()}
+  @callback download_file(String.t()) :: {:ok, binary()} | {:error, term()}
+
+  @doc "Sends a text message to a chat."
+  @spec send_message(integer(), String.t(), keyword()) :: {:ok, term()} | {:error, term()}
+  def send_message(chat_id, text, options) do
+    client().send_message(chat_id, text, options)
+  end
+
+  @doc "Downloads the content of a file that a user sent to the bot."
+  @spec download_file(String.t()) :: {:ok, binary()} | {:error, term()}
+  def download_file(file_id) do
+    client().download_file(file_id)
+  end
 
   @doc "Sends photos and videos as a Telegram album."
   @spec send_media_group(integer(), [struct()], keyword()) :: {:ok, term()} | {:error, term()}

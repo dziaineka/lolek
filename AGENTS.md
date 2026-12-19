@@ -178,6 +178,7 @@ Key environment variables:
 - `LOLEK_POST_SOURCE_CAPTION` - Show the source post details in the rich message (default: `true`)
 - `LOLEK_POST_REQUESTER_CAPTION` - Show the requester and processing time line (default: `false`)
 - `LOLEK_MAX_GALLERY_MEDIA` - Maximum media files in one post, 1 to 50 (default: `50`)
+- `LOLEK_ADMIN_CHAT_ID` - Telegram user id of the admin (optional). Enables the cookie alerts (`Lolek.CookieMonitor`) and the cookies upload in a private chat (`Lolek.CookieUpload`). Uploaded cookies are in `<download dir>/.lolek/`, which `Lolek.FileCleaner` does not remove
 - Various size/duration limits for compression logic
 
 ## External Dependencies

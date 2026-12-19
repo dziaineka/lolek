@@ -21,6 +21,7 @@ defmodule Lolek.GalleryDownloader do
   @spec run_gallery_dl(String.t(), String.t()) :: :ok | {:error, term()}
   defp run_gallery_dl(url, output_dir) do
     with_cookies_fallback(
+      url,
       &run_gallery_dl(url, output_dir, &1),
       fn _reason -> true end
     )
@@ -76,6 +77,7 @@ defmodule Lolek.GalleryDownloader do
   @spec fetch_text_post(String.t(), String.t() | nil) :: {:ok, String.t()} | {:error, term()}
   def fetch_text_post(url, info_json_path \\ nil) do
     case with_cookies_fallback(
+           url,
            &text_post_with_metadata(url, &1),
            &(&1 not in [:post_has_media, :no_text_post])
          ) do
@@ -155,6 +157,7 @@ defmodule Lolek.GalleryDownloader do
     option_args = Enum.flat_map(options, &["-o", &1])
 
     with_cookies_fallback(
+      url,
       fn cookies_args ->
         # gallery-dl reports some failures as an error message with exit status 0.
         with {:ok, output} <- dump_json(url, option_args ++ cookies_args),
@@ -188,14 +191,22 @@ defmodule Lolek.GalleryDownloader do
   # Logged-in gallery-dl requests can fail where guest requests work. For
   # example, the Twitter/X client transaction step can fail for logged-in
   # sessions only. Thus a failed run with cookies is tried again without them.
+  # A failure with cookies can also tell that the site rejected the login.
   @spec with_cookies_fallback(
+          String.t(),
           ([String.t()] -> :ok | {:ok, term()} | {:error, term()}),
           (term() -> boolean())
         ) :: :ok | {:ok, term()} | {:error, term()}
-  defp with_cookies_fallback(fun, retry?) do
-    case cookies_args() do
-      [] -> fun.([])
-      cookies_args -> fun |> apply([cookies_args]) |> retry_without_cookies(fun, retry?)
+  defp with_cookies_fallback(url, fun, retry?) do
+    case Lolek.Cookies.gallery_dl_args() do
+      [] ->
+        fun.([])
+
+      cookies_args ->
+        fun
+        |> apply([cookies_args])
+        |> Lolek.Cookies.report_failure(cookies_args, url)
+        |> retry_without_cookies(fun, retry?)
     end
   end
 
@@ -339,14 +350,6 @@ defmodule Lolek.GalleryDownloader do
     case Map.get(data, field) do
       text when is_binary(text) and text != "" -> {:ok, text}
       _ -> nil
-    end
-  end
-
-  @spec cookies_args() :: [String.t()]
-  defp cookies_args do
-    case Application.fetch_env!(:lolek, :gallery_dl_cookies_file) do
-      path when is_binary(path) -> ["--cookies", path]
-      nil -> []
     end
   end
 

@@ -21,12 +21,17 @@ defmodule Lolek.Application do
           ExGram,
           {Lolek.Handler, [method: :polling, token: token]},
           Lolek.FileCleaner
-        ]
+        ] ++ cookie_monitor_children()
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: Lolek.Supervisor]
     Supervisor.start_link(children, opts)
+  end
+
+  @spec cookie_monitor_children() :: [module()]
+  defp cookie_monitor_children do
+    if Application.fetch_env!(:lolek, :admin_chat_id), do: [Lolek.CookieMonitor], else: []
   end
 
   @spec metrics_children() :: [module()]

@@ -83,6 +83,24 @@ yt_dlp_cookies_file = System.get_env("LOLEK_YT_DLP_COOKIES_FILE")
 # Full option reference: https://github.com/mikf/gallery-dl/blob/master/docs/configuration.rst
 gallery_dl_config_file = System.get_env("LOLEK_GALLERY_DL_CONFIG_FILE")
 
+# Optional: the Telegram user id of the admin. The admin gets a message when the cookies
+# of a site expire or a site rejects them, and can send a fresh cookies.txt file to the
+# bot in a private chat. Without a value, both features are off.
+admin_chat_id =
+  case System.get_env("LOLEK_ADMIN_CHAT_ID", "") do
+    "" ->
+      nil
+
+    raw ->
+      case Integer.parse(raw) do
+        {id, ""} when id > 0 ->
+          id
+
+        _ ->
+          raise "Config LOLEK_ADMIN_CHAT_ID must be a positive Telegram user id, got: #{inspect(raw)}"
+      end
+  end
+
 metrics_port = parse_pos_int.("LOLEK_METRICS_PORT", "9568")
 max_download_dir_size = parse_non_neg_int.("LOLEK_MAX_DOWNLOAD_DIR_SIZE", "5368709120")
 
@@ -140,6 +158,7 @@ config :lolek, :post_requester_caption, post_requester_caption
 config :lolek, :gallery_download_enabled, gallery_download_enabled
 config :lolek, :failure_reactions_enabled, failure_reactions_enabled
 config :lolek, :max_gallery_media, max_gallery_media
+config :lolek, :admin_chat_id, admin_chat_id
 config :lolek, :gallery_dl_cookies_file, gallery_dl_cookies_file
 config :lolek, :yt_dlp_cookies_file, yt_dlp_cookies_file
 config :lolek, :gallery_dl_config_file, gallery_dl_config_file

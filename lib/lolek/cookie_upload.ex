@@ -7,14 +7,6 @@ defmodule Lolek.CookieUpload do
 
   @max_file_size 1_000_000
 
-  @platform_names %{
-    instagram: "Instagram",
-    twitter: "X",
-    youtube: "YouTube",
-    facebook: "Facebook",
-    tiktok: "TikTok"
-  }
-
   @doc """
   Returns true when the message is a file from the admin in a private chat with the
   bot. Files from other users and other chats are not cookies uploads.
@@ -70,12 +62,7 @@ defmodule Lolek.CookieUpload do
 
   @spec success_text(Lolek.Cookies.install_result()) :: String.t()
   defp success_text(%{logins: logins, kept: kept, removed: removed}) do
-    login_lines =
-      logins
-      |> Enum.sort_by(fn {platform, _state} -> platform_name(platform) end)
-      |> Enum.map(fn {platform, state} ->
-        "- #{platform_name(platform)}: #{login_text(state)}"
-      end)
+    login_lines = Lolek.Cookies.login_lines(logins)
 
     login_lines =
       if login_lines == [],
@@ -91,17 +78,6 @@ defmodule Lolek.CookieUpload do
       "\n"
     )
   end
-
-  @spec login_text(Lolek.Cookies.login_state()) :: String.t()
-  defp login_text({:ok, nil}), do: "session cookie, no expiry date."
-  defp login_text({:ok, at}), do: "valid until #{Date.to_string(at)}."
-  defp login_text({:expires_soon, at}), do: "expires soon, on #{Date.to_string(at)}."
-
-  defp login_text({:expired, at}),
-    do: "EXPIRED on #{Date.to_string(at)}. Export the cookies again."
-
-  @spec platform_name(atom()) :: String.t()
-  defp platform_name(platform), do: Map.get(@platform_names, platform, to_string(platform))
 
   # The message has the cookies, so it must not stay in the chat.
   @spec delete_upload(integer(), integer()) :: String.t()

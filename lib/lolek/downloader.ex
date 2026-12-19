@@ -135,8 +135,16 @@ defmodule Lolek.Downloader do
         {:error, :not_supported}
 
       :yt_dlp ->
-        info_json_path = Path.join([output_path, @gallery_subdir, "info.json"])
-        Lolek.GalleryDownloader.fetch_text_post(url, info_json_path)
+        gallery_dir = Path.join(output_path, @gallery_subdir)
+
+        case Lolek.GalleryDownloader.read_text_post(gallery_dir) do
+          {:ok, text} ->
+            {:ok, text}
+
+          :error ->
+            info_json_path = Path.join(gallery_dir, "info.json")
+            Lolek.GalleryDownloader.fetch_text_post(url, info_json_path)
+        end
     end
   end
 

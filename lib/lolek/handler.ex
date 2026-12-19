@@ -292,11 +292,8 @@ defmodule Lolek.Handler do
            timed_step("cache lookup", log_url, fn -> Lolek.File.get_file_state(folder_path) end),
          {:ok, file_state} <-
            timed_step("download", log_url, fn -> Lolek.Downloader.download(url, file_state) end),
-         send_context = enrich_gallery_context(send_context, file_state),
-         {:ok, file_state} <-
-           timed_step("conversion", log_url, fn ->
-             Lolek.Converter.adapt_to_telegram(file_state)
-           end),
+         {:ok, file_state, send_context} <-
+           convert_and_enrich(file_state, send_context, log_url),
          {:ok, file_state} <-
            timed_step("telegram send", log_url, fn ->
              Lolek.send_file(chat_id, file_state, send_context)
@@ -309,21 +306,43 @@ defmodule Lolek.Handler do
     end
   end
 
+  # The post metadata (gallery-dl and yt-dlp runs) does not use the media files, so it
+  # is prepared at the same time as the conversion.
+  @spec convert_and_enrich(Lolek.File.file_state(), keyword(), String.t()) ::
+          {:ok, Lolek.File.file_state(), keyword()} | {:error, term()}
+  defp convert_and_enrich(file_state, send_context, log_url) do
+    conversion = fn ->
+      timed_step("conversion", log_url, fn -> Lolek.Converter.adapt_to_telegram(file_state) end)
+    end
+
+    enrichment = fn -> enrich_gallery_post(send_context, file_state, log_url) end
+
+    case Lolek.ProcessingDeadline.parallel_map([conversion, enrichment], & &1.(), 2) do
+      [{:ok, file_state}, {:ok, post}] ->
+        {:ok, file_state, Keyword.put(send_context, :post, post)}
+
+      [{:error, _reason} = error, _enrichment] ->
+        error
+
+      [_conversion, {:error, _reason} = error] ->
+        error
+    end
+  end
+
   # gallery-dl writes the post metadata next to the downloaded files.
-  @spec enrich_gallery_context(keyword(), Lolek.File.file_state()) :: keyword()
-  defp enrich_gallery_context(context, {state, cache_root, _files_or_text})
+  @spec enrich_gallery_post(keyword(), Lolek.File.file_state(), String.t()) ::
+          {:ok, Lolek.Post.t() | nil} | {:error, term()}
+  defp enrich_gallery_post(context, {state, cache_root, _files_or_text}, log_url)
        when state in [:downloaded_media, :text_post] do
     gallery_dir = Path.join(cache_root, "gallery")
     post = Keyword.get(context, :post) || Lolek.Post.empty()
 
-    Keyword.put(
-      context,
-      :post,
-      Lolek.SourceMetadata.merge_gallery_metadata(post, cache_root, gallery_dir)
-    )
+    timed_step("enrichment", log_url, fn ->
+      {:ok, Lolek.SourceMetadata.merge_gallery_metadata(post, cache_root, gallery_dir)}
+    end)
   end
 
-  defp enrich_gallery_context(context, _file_state), do: context
+  defp enrich_gallery_post(context, _file_state, _log_url), do: {:ok, Keyword.get(context, :post)}
 
   @spec source_post(String.t(), String.t(), String.t()) :: Lolek.Post.t()
   defp source_post(url, folder_path, log_url) do

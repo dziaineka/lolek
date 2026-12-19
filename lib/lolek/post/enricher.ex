@@ -10,15 +10,25 @@ defmodule Lolek.Post.Enricher do
 
   @doc """
   Fetches the quoted post and the parent post of a tweet with gallery-dl, one time per
-  post. Other posts are returned without a change. A failed fetch keeps the post.
+  post. The two fetches run at the same time. Other posts are returned without a
+  change. A failed fetch keeps the post.
   """
   @spec enrich(Lolek.Post.t()) :: Lolek.Post.t()
   def enrich(%Lolek.Post{platform: :twitter} = post) do
     if needs_enrichment?(post) do
-      case enrich_quoted(post) do
-        {:ok, post} -> post |> enrich_reply_to() |> mark_enriched()
+      [quoted, reply_to] =
+        Lolek.ProcessingDeadline.parallel_map(
+          [&enrich_quoted/1, &enrich_reply_to/1],
+          & &1.(post),
+          2
+        )
+
+      post = with_reply_to(post, reply_to)
+
+      case quoted do
+        {:ok, %Lolek.Post{quoted: quoted}} -> mark_enriched(%{post | quoted: quoted})
         # A failed fetch is tried again with the next request.
-        {:error, post} -> enrich_reply_to(post)
+        _failure -> post
       end
     else
       post
@@ -26,6 +36,10 @@ defmodule Lolek.Post.Enricher do
   end
 
   def enrich(%Lolek.Post{} = post), do: post
+
+  @spec with_reply_to(Lolek.Post.t(), Lolek.Post.t() | {:error, term()}) :: Lolek.Post.t()
+  defp with_reply_to(post, %Lolek.Post{reply_to: reply_to}), do: %{post | reply_to: reply_to}
+  defp with_reply_to(post, {:error, _reason}), do: post
 
   @doc "Returns true when `enrich/1` has linked posts to look for."
   @spec needs_enrichment?(Lolek.Post.t()) :: boolean()

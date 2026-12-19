@@ -6,6 +6,9 @@ defmodule Lolek.ProcessingDeadline do
   @deadline_key {__MODULE__, :deadline}
   @command_state_key {__MODULE__, :command_state}
   @cancel_message {__MODULE__, :cancel}
+  # The time that parallel workers get to stop their commands: the default command
+  # kill timeout (5 s), 1 s for erlexec, and 2 s more.
+  @parallel_cleanup_timeout :timer.seconds(8)
 
   @type deadline_error :: {:error, :processing_deadline_exceeded}
 
@@ -14,8 +17,8 @@ defmodule Lolek.ProcessingDeadline do
   def run(_fun, timeout) when timeout <= 0, do: {:error, :processing_deadline_exceeded}
 
   def run(fun, timeout) when is_function(fun, 0) do
-    # Note: this assumes a single command in flight.
-    # Extend once we consider parallel execution.
+    # The atomic holds the time that the work needs to stop its commands after a
+    # cancellation. parallel_map/3 sets it for all of its commands.
     command_state = :atomics.new(1, [])
 
     task =
@@ -56,6 +59,105 @@ defmodule Lolek.ProcessingDeadline do
           :atomics.put(command_state, 1, 0)
         end
     end
+  end
+
+  @doc """
+  Runs `fun` for each item in parallel processes, with a maximum of `max_concurrency`
+  processes at one time. Returns the results in the order of the items.
+
+  The processes use the active deadline. When the deadline stops the work, the
+  processes stop their commands, and each item that did not complete gives
+  `{:error, :processing_deadline_exceeded}`.
+  """
+  @spec parallel_map([item], (item -> result), pos_integer()) :: [result | deadline_error()]
+        when item: term(), result: term()
+  def parallel_map(items, fun, max_concurrency)
+      when is_function(fun, 1) and is_integer(max_concurrency) and max_concurrency > 0 do
+    deadline = Process.get(@deadline_key)
+    logger_metadata = Logger.metadata()
+
+    worker = fn item ->
+      if deadline, do: Process.put(@deadline_key, deadline)
+      Logger.metadata(logger_metadata)
+      fun.(item)
+    end
+
+    with_parallel_cleanup(fn ->
+      items
+      |> Enum.with_index()
+      |> collect_parallel(%{}, %{}, worker, max_concurrency)
+    end)
+  end
+
+  # Each worker can have a command that must stop. They stop at the same time.
+  @spec with_parallel_cleanup((-> result)) :: result when result: term()
+  defp with_parallel_cleanup(fun) do
+    case Process.get(@command_state_key) do
+      nil ->
+        fun.()
+
+      command_state ->
+        :atomics.put(command_state, 1, @parallel_cleanup_timeout)
+
+        try do
+          fun.()
+        after
+          :atomics.put(command_state, 1, 0)
+        end
+    end
+  end
+
+  @spec collect_parallel(
+          [{term(), non_neg_integer()}],
+          %{reference() => {Task.t(), non_neg_integer()}},
+          %{non_neg_integer() => term()},
+          (term() -> term()),
+          pos_integer()
+        ) :: [term()]
+  defp collect_parallel([{item, index} | pending], running, results, worker, max_concurrency)
+       when map_size(running) < max_concurrency do
+    task = Task.async(fn -> worker.(item) end)
+    running = Map.put(running, task.ref, {task, index})
+    collect_parallel(pending, running, results, worker, max_concurrency)
+  end
+
+  defp collect_parallel([], running, results, _worker, _max_concurrency)
+       when map_size(running) == 0 do
+    results |> Enum.sort() |> Enum.map(fn {_index, result} -> result end)
+  end
+
+  defp collect_parallel(pending, running, results, worker, max_concurrency) do
+    receive do
+      {ref, result} when is_map_key(running, ref) ->
+        Process.demonitor(ref, [:flush])
+        {{_task, index}, running} = Map.pop(running, ref)
+        results = Map.put(results, index, result)
+        collect_parallel(pending, running, results, worker, max_concurrency)
+
+      @cancel_message ->
+        cancel_parallel(running)
+
+        pending
+        |> Enum.concat(Enum.map(Map.values(running), fn {_task, index} -> {nil, index} end))
+        |> Enum.reduce(results, fn {_item, index}, results ->
+          Map.put(results, index, {:error, :processing_deadline_exceeded})
+        end)
+        |> Enum.sort()
+        |> Enum.map(fn {_index, result} -> result end)
+    end
+  end
+
+  @spec cancel_parallel(%{reference() => {Task.t(), non_neg_integer()}}) :: :ok
+  defp cancel_parallel(running) do
+    tasks = Enum.map(Map.values(running), fn {task, _index} -> task end)
+    Enum.each(tasks, &send(&1.pid, @cancel_message))
+
+    tasks
+    |> Task.yield_many(@parallel_cleanup_timeout)
+    |> Enum.each(fn
+      {task, nil} -> Task.shutdown(task, :brutal_kill)
+      _completed -> :ok
+    end)
   end
 
   @doc false

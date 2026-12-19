@@ -4,7 +4,7 @@ defmodule Lolek.MixProject do
   def project do
     [
       app: :lolek,
-      version: "6.2.1",
+      version: "6.3.0",
       elixir: "1.20.5",
       start_permanent: Mix.env() == :prod,
       deps: deps(),

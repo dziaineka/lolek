@@ -37,7 +37,7 @@ defmodule Lolek.MixProject do
       {:req, "0.7.5", override: true},
       {:html_entities, "0.5.2"},
       {:jason, "1.4.5"},
-      {:erlexec, "2.6.0"},
+      {:erlexec, "2.7.0"},
       {:ex_check, "0.17.1", only: [:dev, :test], runtime: false},
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:dialyxir, ">= 0.0.0", only: [:dev, :test], runtime: false},

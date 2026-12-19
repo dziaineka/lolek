@@ -13,6 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mkdir /app
 WORKDIR /app
 
+# erlexec 2.7+ downloads a precompiled exec-port binary from GitHub. Compile it from
+# source, as before, so the image does not contain a downloaded binary.
+ENV SKIP_PRECOMPILED=1
+
 COPY mix.exs ./
 COPY mix.lock ./
 COPY config ./config

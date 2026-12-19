@@ -42,10 +42,10 @@
               };
               # Keep Nix builds on the versions pinned in .tool-versions.
               yt-dlp = prev.yt-dlp.overrideAttrs (old: {
-                version = "2026.11.04.232659";
+                version = "2026.12.18.232715";
                 src = prev.fetchzip {
-                  url = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.11.04.232659/yt-dlp.tar.gz";
-                  hash = "sha256-x7hh6K2j3BqFUJYuSdkX1MMspU6ud+6Vo8nXpd5WwPs=";
+                  url = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp.tar.gz";
+                  hash = "sha256-amhF5TID8HV8O3s5U6OWh4tV/jRlKvGf0SvEALYlcCw=";
                 };
                 # The release archive installs docs too. Let Nix install them
                 # into its separate outputs without duplicate directories.
@@ -55,12 +55,12 @@
                 + old.postInstall;
               });
               gallery-dl = (prev.gallery-dl.override { yt-dlp = final.yt-dlp; }).overrideAttrs (_: {
-                version = "1.32.19";
+                version = "1.32.22";
                 src = prev.fetchFromCodeberg {
                   owner = "mikf";
                   repo = "gallery-dl";
-                  tag = "v1.32.19";
-                  hash = "sha256-iMC0KpgyYPqyHpYwYw9DFsvCMHUIwqqVP2Pfm1SviB0=";
+                  tag = "v1.32.22";
+                  hash = "sha256-2Pj1bE+nt0kDX9iXxZvwwGl516VzGKmkfXRBToOczIY=";
                 };
               });
             })

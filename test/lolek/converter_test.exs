@@ -506,6 +506,52 @@ defmodule Lolek.ConverterTest do
   end
 
   @tag :tmp_dir
+  test "converts gallery images in parallel", %{tmp_dir: tmp_dir} do
+    preserve_converter_env(fn ->
+      bin_dir = Path.join(tmp_dir, "bin")
+      gallery_dir = Path.join(tmp_dir, "gallery")
+      running_dir = Path.join(tmp_dir, "running")
+      max_log = Path.join(tmp_dir, "max-running")
+      File.mkdir_p!(gallery_dir)
+      File.mkdir_p!(running_dir)
+
+      images = Enum.map(1..4, &Path.join(gallery_dir, "0#{&1}.webp"))
+      Enum.each(images, &File.write!(&1, "webp data"))
+
+      # Each ffmpeg run writes how many runs are active at the same time.
+      put_fake_executable(bin_dir, "ffmpeg", """
+      output=
+      for arg do output="$arg"; done
+      touch "#{running_dir}/$$"
+      sleep 0.3
+      ls "#{running_dir}" | wc -l >> "#{max_log}"
+      rm "#{running_dir}/$$"
+      printf ok > "$output"
+      """)
+
+      put_compression_env()
+      Application.put_env(:lolek, :max_file_size_to_send_to_telegram, 100)
+
+      System.put_env("PATH", bin_dir <> path_delimiter() <> System.get_env("PATH", ""))
+      {:ok, _apps} = Application.ensure_all_started(:erlexec)
+
+      expected = Enum.map(images, &(&1 <> ".telegram.jpg"))
+
+      assert {:ok, {:prepared_media, ^tmp_dir, ^expected}} =
+               Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, images})
+
+      max_running =
+        max_log
+        |> File.read!()
+        |> String.split()
+        |> Enum.map(&String.to_integer/1)
+        |> Enum.max()
+
+      assert max_running > 1
+    end)
+  end
+
+  @tag :tmp_dir
   test "keeps png and jpeg images without invoking ffmpeg", %{tmp_dir: tmp_dir} do
     preserve_converter_env(fn ->
       bin_dir = Path.join(tmp_dir, "bin")

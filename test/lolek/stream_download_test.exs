@@ -6,6 +6,45 @@ defmodule Lolek.StreamDownloadTest do
     :ok
   end
 
+  describe "download_each/2" do
+    test "downloads in parallel and returns the paths in the order of the items" do
+      test_pid = self()
+
+      task =
+        Task.async(fn ->
+          Lolek.StreamDownload.download_each(["c", "b", "a"], fn {item, index} ->
+            send(test_pid, {:started, self()})
+
+            receive do
+              :go -> {:ok, "#{item}-#{index}"}
+            end
+          end)
+        end)
+
+      # The downloads wait for :go, so all three run at the same time.
+      workers =
+        for _download <- 1..3 do
+          assert_receive {:started, worker}, 1_000
+          worker
+        end
+
+      Enum.each(workers, &send(&1, :go))
+
+      assert {:ok, ["c-1", "b-2", "a-3"]} = Task.await(task)
+    end
+
+    test "returns the first error in the order of the items" do
+      result =
+        Lolek.StreamDownload.download_each([1, 2, 3], fn
+          {1, _index} -> {:ok, "one"}
+          {2, _index} -> Process.sleep(50) && {:error, :second}
+          {3, _index} -> {:error, :third}
+        end)
+
+      assert result == {:error, :second}
+    end
+  end
+
   @tag :tmp_dir
   test "streams response body to disk using content type extension", %{tmp_dir: tmp_dir} do
     url =

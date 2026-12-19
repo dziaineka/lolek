@@ -224,14 +224,8 @@ defmodule Lolek.YoutubePostDownloader do
           {:ok, [String.t()]} | {:error, term()}
   defp download_media_files(media_items, output_dir, name_prefix) do
     media_items
-    |> Enum.with_index(1)
-    |> Enum.reduce_while({:ok, []}, fn {media_item, index}, {:ok, paths} ->
-      output_stem = output_stem(output_dir, name_prefix, index)
-
-      case download_media_item(media_item, output_stem) do
-        {:ok, actual_path} -> {:cont, {:ok, paths ++ [actual_path]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
+    |> Lolek.StreamDownload.download_each(fn {media_item, index} ->
+      download_media_item(media_item, output_stem(output_dir, name_prefix, index))
     end)
     |> case do
       {:ok, []} -> {:error, "YouTube post media was not found"}

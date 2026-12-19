@@ -393,15 +393,13 @@ defmodule Lolek.ThreadsDownloader do
           {:ok, [String.t()]} | {:error, String.t()}
   defp download_media_files(media_items, output_dir) do
     media_items
-    |> Enum.with_index(1)
-    |> Enum.reduce_while({:ok, []}, fn {%{url: url}, index}, {:ok, paths} ->
-      output_stem = Path.join(output_dir, String.pad_leading("#{index}", 3, "0"))
-
-      case download_media_file(url, output_stem) do
-        {:ok, actual_path} -> {:cont, {:ok, paths ++ [actual_path]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
+    |> Lolek.StreamDownload.download_each(fn {%{url: url}, index} ->
+      download_media_file(url, Path.join(output_dir, String.pad_leading("#{index}", 3, "0")))
     end)
+    |> case do
+      {:error, :processing_deadline_exceeded} -> {:error, "processing deadline exceeded"}
+      result -> result
+    end
   end
 
   @spec extract_media_url(String.t()) :: {:ok, String.t()} | {:error, String.t()}

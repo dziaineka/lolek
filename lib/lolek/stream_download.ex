@@ -5,6 +5,30 @@ defmodule Lolek.StreamDownload do
 
   @type header :: {String.t(), String.t()}
 
+  @parallel_downloads 6
+
+  @doc """
+  Runs `download_fun` for each item and its 1-based index, with a maximum of
+  #{@parallel_downloads} downloads at one time. Returns the paths in the order of the
+  items, or the first error in that order.
+  """
+  @spec download_each([item], ({item, pos_integer()} -> {:ok, String.t()} | {:error, error})) ::
+          {:ok, [String.t()]} | {:error, error | :processing_deadline_exceeded}
+        when item: term(), error: term()
+  def download_each(items, download_fun) when is_function(download_fun, 1) do
+    items
+    |> Enum.with_index(1)
+    |> Lolek.ProcessingDeadline.parallel_map(download_fun, @parallel_downloads)
+    |> Enum.reduce_while({:ok, []}, fn
+      {:ok, path}, {:ok, paths} -> {:cont, {:ok, [path | paths]}}
+      {:error, _reason} = error, _acc -> {:halt, error}
+    end)
+    |> case do
+      {:ok, paths} -> {:ok, Enum.reverse(paths)}
+      error -> error
+    end
+  end
+
   @spec download(String.t(), String.t(), [header()]) :: {:ok, String.t()} | {:error, String.t()}
   def download(url, output_file_path, headers) do
     max_bytes = Application.fetch_env!(:lolek, :max_file_size_to_compress)

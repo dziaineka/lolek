@@ -436,26 +436,40 @@ defmodule Lolek.RichPost do
       Lolek.GalleryDownloader.video_file?("x#{ext}")
   end
 
+  @doc """
+  Returns the kind of block that shows a file with the extension. A Telegram file_id
+  is for one kind, so an upload for the message must use the same kind.
+  """
+  @spec media_kind(String.t()) :: :animation | :video | :photo | :document
+  def media_kind(ext) do
+    cond do
+      ext in @gif_extensions -> :animation
+      Lolek.GalleryDownloader.video_file?("x#{ext}") -> :video
+      ext in @photo_extensions -> :photo
+      true -> :document
+    end
+  end
+
   @spec media_entry(media()) :: {:visual | :document, struct()}
   defp media_entry(%{source: source, ext: ext} = item) do
     options = Map.get(item, :options, [])
 
-    cond do
-      ext in @gif_extensions ->
+    case media_kind(ext) do
+      :animation ->
         {:visual,
          %ExGram.Model.InputRichBlockAnimation{
            type: "animation",
            animation: %ExGram.Model.InputMediaAnimation{type: "animation", media: source}
          }}
 
-      Lolek.GalleryDownloader.video_file?("x#{ext}") ->
+      :video ->
         {:visual,
          %ExGram.Model.InputRichBlockVideo{type: "video", video: video_input(source, options)}}
 
-      ext in @photo_extensions ->
+      :photo ->
         {:visual, photo_block(source)}
 
-      true ->
+      :document ->
         {:document,
          %ExGram.Model.InputRichBlockDocument{
            type: "document",

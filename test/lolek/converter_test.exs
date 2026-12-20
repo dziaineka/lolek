@@ -10,7 +10,10 @@ defmodule Lolek.ConverterTest do
     :convert_command_timeout_seconds,
     :probe_command_timeout_seconds,
     :hw_acceleration,
-    :hw_device
+    :hw_device,
+    :upload_chat_id,
+    :telegram_local_file_uploads,
+    :max_upload_request_size
   ]
 
   @tag :tmp_dir
@@ -850,6 +853,113 @@ defmodule Lolek.ConverterTest do
       assert ffmpeg_args =~ "-c:v\nh264_qsv\n"
       assert ffmpeg_args =~ "-c:v\nlibx264\n"
     end)
+  end
+
+  describe "upload request limit" do
+    @tag :tmp_dir
+    test "encodes the videos again with one bitrate when they do not fit in one request", %{
+      tmp_dir: tmp_dir
+    } do
+      preserve_converter_env(fn ->
+        {bin_dir, files} = put_fit_gallery(tmp_dir, [{"01.mp4", 60_000}, {"02.mp4", 60_000}])
+
+        put_fake_executable(bin_dir, "ffmpeg", """
+        echo "$*" >> "#{Path.join(bin_dir, "ffmpeg.log")}"
+        for arg do output="$arg"; done
+        printf small > "$output"
+        """)
+
+        Application.put_env(:lolek, :max_upload_request_size, 100_000)
+
+        assert {:ok, {:prepared_media, ^tmp_dir, ^files}} =
+                 Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, files})
+
+        assert Enum.map(files, &File.read!/1) == ["small", "small"]
+        refute Enum.any?(files, &File.exists?(&1 <> ".fit.mp4"))
+
+        # 95% of 100000 bytes for 2 s: 47500 bytes for each 1 s video.
+        log = bin_dir |> Path.join("ffmpeg.log") |> File.read!()
+        assert log |> String.split("\n", trim: true) |> length() == 2
+        assert log =~ "-b:v 304k"
+      end)
+    end
+
+    @tag :tmp_dir
+    test "omits the files that still do not fit", %{tmp_dir: tmp_dir} do
+      preserve_converter_env(fn ->
+        {_bin_dir, [first, second, third] = files} =
+          put_fit_gallery(tmp_dir, [{"01.jpg", 60_000}, {"02.jpg", 60_000}, {"03.jpg", 30_000}])
+
+        Application.put_env(:lolek, :max_upload_request_size, 100_000)
+
+        assert {:ok, {:prepared_media, ^tmp_dir, [^first, ^third]}} =
+                 Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, files})
+
+        assert File.exists?(second)
+      end)
+    end
+
+    @tag :tmp_dir
+    test "omits a video when its bitrate would be too low", %{tmp_dir: tmp_dir} do
+      preserve_converter_env(fn ->
+        {_bin_dir, [image, video] = files} =
+          put_fit_gallery(tmp_dir, [{"01.jpg", 99_000}, {"02.mp4", 60_000}])
+
+        Application.put_env(:lolek, :max_upload_request_size, 100_000)
+
+        assert {:ok, {:prepared_media, ^tmp_dir, [^image]}} =
+                 Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, files})
+
+        assert File.stat!(video).size == 60_000
+      end)
+    end
+
+    for {name, key, value} <- [
+          {"an upload chat", :upload_chat_id, -100_123},
+          {"local file uploads", :telegram_local_file_uploads, true}
+        ] do
+      @tag :tmp_dir
+      test "does not limit the request with #{name}", %{tmp_dir: tmp_dir} do
+        preserve_converter_env(fn ->
+          {_bin_dir, files} = put_fit_gallery(tmp_dir, [{"01.mp4", 60_000}, {"02.jpg", 60_000}])
+          Application.put_env(:lolek, :max_upload_request_size, 100_000)
+          Application.put_env(:lolek, unquote(key), unquote(value))
+
+          assert {:ok, {:prepared_media, ^tmp_dir, ^files}} =
+                   Lolek.Converter.adapt_to_telegram({:downloaded_media, tmp_dir, files})
+
+          assert File.stat!(hd(files)).size == 60_000
+        end)
+      end
+    end
+  end
+
+  # Writes gallery files of the given sizes. The videos are H.264 MP4 files of 1 s that
+  # need no conversion, and ffmpeg fails unless a test replaces it.
+  defp put_fit_gallery(tmp_dir, files) do
+    bin_dir = Path.join(tmp_dir, "bin")
+    gallery_dir = Path.join(tmp_dir, "gallery")
+    File.mkdir_p!(gallery_dir)
+
+    paths =
+      Enum.map(files, fn {name, size} ->
+        path = Path.join(gallery_dir, name)
+        File.write!(path, :binary.copy("x", size))
+        path
+      end)
+
+    put_video_probe(bin_dir, "1.0", "h264")
+    put_fake_executable(bin_dir, "ffmpeg", "exit 1")
+    put_compression_env()
+    Application.put_env(:lolek, :max_file_size_to_send_to_telegram, 100_000)
+    Application.put_env(:lolek, :max_video_size_to_send_to_telegram, 80_000)
+    Application.put_env(:lolek, :max_audio_size_to_send_to_telegram, 20_000)
+    Application.put_env(:lolek, :max_file_size_to_compress, 1_000_000)
+    Application.put_env(:lolek, :upload_chat_id, nil)
+    Application.put_env(:lolek, :telegram_local_file_uploads, false)
+    System.put_env("PATH", bin_dir <> path_delimiter() <> System.get_env("PATH", ""))
+    {:ok, _apps} = Application.ensure_all_started(:erlexec)
+    {bin_dir, paths}
   end
 
   defp preserve_converter_env(fun) do

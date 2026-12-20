@@ -101,6 +101,25 @@ admin_chat_id =
       end
   end
 
+# Optional: the id of a private channel (or group) for media uploads, for example
+# -1001234567890. The bot must be an admin that can post there. When set, Lolek uploads
+# each media file to this chat first, in parallel, and then sends the rich message with
+# the file_ids. Then the rich message request has no uploads, and its size has no limit.
+upload_chat_id =
+  case System.get_env("LOLEK_UPLOAD_CHAT_ID", "") do
+    "" ->
+      nil
+
+    raw ->
+      case Integer.parse(raw) do
+        {id, ""} when id != 0 ->
+          id
+
+        _ ->
+          raise "Config LOLEK_UPLOAD_CHAT_ID must be a Telegram chat id, got: #{inspect(raw)}"
+      end
+  end
+
 metrics_port = parse_pos_int.("LOLEK_METRICS_PORT", "9568")
 max_download_dir_size = parse_non_neg_int.("LOLEK_MAX_DOWNLOAD_DIR_SIZE", "5368709120")
 
@@ -112,6 +131,11 @@ max_video_size_to_send_to_telegram =
 
 max_audio_size_to_send_to_telegram =
   parse_pos_int.("LOLEK_MAX_AUDIO_SIZE_TO_SEND_TO_TELEGRAM", "5000000")
+
+# The maximum total size of the files in one rich message upload request. The Telegram
+# Bot API server rejects larger requests (HTTP 413, at about 60 MB). It is used only
+# without LOLEK_UPLOAD_CHAT_ID and without LOLEK_TELEGRAM_LOCAL_FILE_UPLOADS.
+max_upload_request_size = parse_pos_int.("LOLEK_MAX_UPLOAD_REQUEST_SIZE", "50000000")
 
 max_file_size_to_compress = parse_pos_int.("LOLEK_MAX_FILE_SIZE_TO_COMPRESS", "100000000")
 max_duration_to_compress = parse_pos_int.("LOLEK_MAX_DURATION_TO_COMPRESS", "300")
@@ -131,6 +155,10 @@ max_download_pause = parse_pos_int.("LOLEK_MAX_DOWNLOAD_PAUSE", "10000")
 
 unless hw_acceleration in ["none", "vaapi", "qsv"] do
   raise "Config LOLEK_HW_ACCELERATION must be one of \"none\", \"vaapi\", \"qsv\", got: #{inspect(hw_acceleration)}"
+end
+
+unless max_file_size_to_send_to_telegram <= max_upload_request_size do
+  raise "Config LOLEK_MAX_FILE_SIZE_TO_SEND_TO_TELEGRAM (#{max_file_size_to_send_to_telegram}) must be <= LOLEK_MAX_UPLOAD_REQUEST_SIZE (#{max_upload_request_size})"
 end
 
 unless start_download_pause <= max_download_pause do
@@ -159,6 +187,8 @@ config :lolek, :gallery_download_enabled, gallery_download_enabled
 config :lolek, :failure_reactions_enabled, failure_reactions_enabled
 config :lolek, :max_gallery_media, max_gallery_media
 config :lolek, :admin_chat_id, admin_chat_id
+config :lolek, :upload_chat_id, upload_chat_id
+config :lolek, :max_upload_request_size, max_upload_request_size
 config :lolek, :gallery_dl_cookies_file, gallery_dl_cookies_file
 config :lolek, :yt_dlp_cookies_file, yt_dlp_cookies_file
 config :lolek, :gallery_dl_config_file, gallery_dl_config_file

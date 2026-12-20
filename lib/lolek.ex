@@ -6,6 +6,8 @@ defmodule Lolek do
   @max_upload_file_name_bytes 180
   @flood_wait_attempts 2
   @max_flood_wait_ms 60_000
+  # The number of files that go to the upload chat at the same time.
+  @upload_chat_concurrency 5
 
   @typep media_source :: {:file_path, String.t()} | {:file_id, String.t()}
   @typep media_item :: {media_source(), String.t()}
@@ -77,6 +79,7 @@ defmodule Lolek do
     items = visual_media_first(items)
     # The send and the edit with the processing time use the same media options.
     options_list = Enum.map(items, fn {source, ext} -> media_options(source, ext) end)
+    items = upload_to_upload_chat(items, options_list, context)
     post = Keyword.get(context, :post)
     build_opts = [details: details?, requester: requester_caption(context)]
     options = send_options(items, context)
@@ -122,6 +125,55 @@ defmodule Lolek do
         error
     end
   end
+
+  # With an upload chat, each file goes there first in its own request, in parallel.
+  # Then the rich message refers to the file_ids and does not upload the files. A file
+  # that the upload chat does not take stays a direct upload of the rich message.
+  @spec upload_to_upload_chat([media_item()], [keyword()], keyword()) :: [media_item()]
+  defp upload_to_upload_chat(items, options_list, context) do
+    case Lolek.UploadChat.chat_id() do
+      nil ->
+        items
+
+      upload_chat_id ->
+        items
+        |> Enum.zip(options_list)
+        |> Lolek.ProcessingDeadline.parallel_map(
+          &upload_chat_item(upload_chat_id, &1, context),
+          @upload_chat_concurrency
+        )
+        |> Enum.zip(items)
+        |> Enum.map(fn
+          {{:ok, file_id}, {_source, ext}} -> {{:file_id, file_id}, ext}
+          {_not_uploaded, item} -> item
+        end)
+    end
+  end
+
+  @spec upload_chat_item(integer(), {media_item(), keyword()}, keyword()) ::
+          {:ok, String.t()} | {:error, term()} | :not_a_file
+  defp upload_chat_item(
+         upload_chat_id,
+         {{{:file_path, file_path} = source, ext}, options},
+         context
+       ) do
+    result =
+      with_media_sources([source], context, fn [prepared_source] ->
+        Lolek.UploadChat.upload(upload_chat_id, prepared_source, ext, options, &call_telegram/1)
+      end)
+
+    with {:error, reason} <- result do
+      Logger.warning(
+        "Could not upload #{Path.basename(file_path)} to the upload chat, " <>
+          "the rich message uploads it; reason: #{inspect(reason)}"
+      )
+
+      result
+    end
+  end
+
+  defp upload_chat_item(_upload_chat_id, {{{:file_id, _file_id}, _ext}, _options}, _context),
+    do: :not_a_file
 
   @spec send_rich_message(
           integer(),

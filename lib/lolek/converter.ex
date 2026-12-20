@@ -5,6 +5,11 @@ defmodule Lolek.Converter do
   require Logger
   @compressed_name "compressed.mp4"
   @telegram_photo_extensions ~w(.jpg .jpeg .png)
+  # The part of the upload request size that the videos get when they are encoded
+  # again to fit in one request.
+  @fit_budget_percent 95
+  # Below this video bitrate, a video is omitted and not encoded to fit.
+  @min_fit_video_kbps 150
 
   @type h264_encoder :: :software | {:vaapi, String.t()} | {:qsv, String.t()}
 
@@ -12,8 +17,11 @@ defmodule Lolek.Converter do
           {:ok, Lolek.File.file_state()} | {:error, term()}
   def adapt_to_telegram({:downloaded_media, cache_root, files}) do
     case prepare_media_files(cache_root, files) do
-      {[], errors} -> {:error, media_preparation_error(errors)}
-      {prepared_files, _errors} -> {:ok, {:prepared_media, cache_root, prepared_files}}
+      {[], errors} ->
+        {:error, media_preparation_error(errors)}
+
+      {prepared_files, _errors} ->
+        {:ok, {:prepared_media, cache_root, fit_upload(prepared_files)}}
     end
   end
 
@@ -297,8 +305,18 @@ defmodule Lolek.Converter do
   @spec encode_with_h264(String.t(), String.t(), non_neg_integer()) ::
           :ok | {:error, term()}
   defp encode_with_h264(file_path, new_file_path, duration) do
-    with {:ok, encoder} <- h264_encoder(),
-         {:ok, bitrates} <- calculate_target_bitrates(duration) do
+    max_sizes =
+      {Application.fetch_env!(:lolek, :max_video_size_to_send_to_telegram),
+       Application.fetch_env!(:lolek, :max_audio_size_to_send_to_telegram)}
+
+    with {:ok, bitrates} <- calculate_target_bitrates(duration, max_sizes) do
+      encode_with_bitrates(file_path, new_file_path, bitrates)
+    end
+  end
+
+  @spec encode_with_bitrates(String.t(), String.t(), bitrates()) :: :ok | {:error, term()}
+  defp encode_with_bitrates(file_path, new_file_path, bitrates) do
+    with {:ok, encoder} <- h264_encoder() do
       case encode_with_encoder(file_path, new_file_path, encoder, bitrates) do
         {:error, reason} when is_tuple(encoder) ->
           Logger.warning(
@@ -480,24 +498,147 @@ defmodule Lolek.Converter do
   defp encoder_name({:vaapi, _device}), do: "h264_vaapi"
   defp encoder_name({:qsv, _device}), do: "h264_qsv"
 
-  @spec calculate_target_bitrates(non_neg_integer()) ::
+  @spec calculate_target_bitrates(non_neg_integer(), {non_neg_integer(), non_neg_integer()}) ::
           {:ok, bitrates()} | {:error, :invalid_video_duration}
-  defp calculate_target_bitrates(0), do: {:error, :invalid_video_duration}
+  defp calculate_target_bitrates(0, _max_sizes), do: {:error, :invalid_video_duration}
 
-  defp calculate_target_bitrates(duration) do
-    max_video_size = Application.fetch_env!(:lolek, :max_video_size_to_send_to_telegram)
-    max_audio_size = Application.fetch_env!(:lolek, :max_audio_size_to_send_to_telegram)
+  defp calculate_target_bitrates(duration, {max_video_size, max_audio_size}) do
+    {video_bitrate, audio_bitrate} = target_kbps(duration, {max_video_size, max_audio_size})
+    {:ok, {"#{video_bitrate}k", "#{audio_bitrate}k"}}
+  end
 
+  @spec target_kbps(pos_integer(), {non_neg_integer(), non_neg_integer()}) ::
+          {non_neg_integer(), non_neg_integer()}
+  defp target_kbps(duration, {max_video_size, max_audio_size}) do
     video_bitrate = (max_video_size * 8 / duration / 1000) |> round()
     audio_bitrate = (max_audio_size * 8 / duration / 1000) |> round()
 
     # Cap video bitrate to prevent quality issues
     # Most content doesn't benefit from >10 Mbps
-    video_bitrate = min(video_bitrate, 10_000)
-    audio_bitrate = min(audio_bitrate, 128)
-
-    {:ok, {"#{video_bitrate}k", "#{audio_bitrate}k"}}
+    {min(video_bitrate, 10_000), min(audio_bitrate, 128)}
   end
+
+  # A rich message sends all its uploads in one request, and Telegram rejects a large
+  # request (HTTP 413). When the files are too large for one request, the videos share
+  # the request size at the same bitrate, and they are encoded again. Then the files
+  # that still do not fit are omitted.
+  @spec fit_upload([String.t()]) :: [String.t()]
+  defp fit_upload(files) do
+    limit = Lolek.UploadBudget.limit()
+    sizes = file_sizes(files)
+
+    if Lolek.UploadBudget.enabled?() and total_size(sizes) > limit do
+      Logger.info(
+        "Media files have #{total_size(sizes)} bytes, above the upload request limit of " <>
+          "#{limit} bytes; making the videos smaller"
+      )
+
+      shrink_videos(sizes, limit)
+      omit_over_limit(file_sizes(files), limit)
+    else
+      files
+    end
+  end
+
+  @spec shrink_videos([{String.t(), non_neg_integer()}], pos_integer()) :: :ok
+  defp shrink_videos(sizes, limit) do
+    {videos, fixed_sizes} =
+      Enum.reduce(sizes, {[], []}, fn {path, size}, {videos, fixed_sizes} ->
+        case shrinkable_video(path, size) do
+          {:ok, video} -> {[video | videos], fixed_sizes}
+          :error -> {videos, [size | fixed_sizes]}
+        end
+      end)
+
+    # The encoders do not hit the target bitrate exactly, and the request has a
+    # multipart overhead.
+    budget = div((limit - Enum.sum(fixed_sizes)) * @fit_budget_percent, 100)
+    targets = Lolek.UploadBudget.video_targets(videos, budget)
+
+    videos
+    |> Enum.reverse()
+    |> Enum.each(fn video ->
+      case Map.fetch(targets, video.path) do
+        {:ok, target_size} -> shrink_video(video, target_size)
+        :error -> :ok
+      end
+    end)
+  end
+
+  @spec shrinkable_video(String.t(), non_neg_integer()) ::
+          {:ok, Lolek.UploadBudget.video()} | :error
+  defp shrinkable_video(path, size) do
+    with true <- Lolek.GalleryDownloader.video_file?(path),
+         true <- compressible_file?(size),
+         {:ok, duration} when duration > 0 <- Lolek.File.get_video_duration(path),
+         true <- compressible_duration?(duration) do
+      {:ok, %{path: path, size: size, duration: duration}}
+    else
+      _ -> :error
+    end
+  end
+
+  # The smaller video replaces the file, so the file list does not change.
+  @spec shrink_video(Lolek.UploadBudget.video(), integer()) :: :ok
+  defp shrink_video(%{path: path, duration: duration}, target_size) do
+    max_video_size = Application.fetch_env!(:lolek, :max_video_size_to_send_to_telegram)
+    max_audio_size = Application.fetch_env!(:lolek, :max_audio_size_to_send_to_telegram)
+    target_size = max(target_size, 0)
+    video_size = div(target_size * max_video_size, max_video_size + max_audio_size)
+    sizes = {video_size, target_size - video_size}
+    {video_kbps, _audio_kbps} = target_kbps(duration, sizes)
+    shrunk_path = path <> ".fit.mp4"
+
+    result =
+      with :ok <- check_fit_bitrate(video_kbps),
+           {:ok, bitrates} <- calculate_target_bitrates(duration, sizes),
+           :ok <- encode_with_bitrates(path, shrunk_path, bitrates) do
+        File.rename(shrunk_path, path)
+      end
+
+    case result do
+      :ok ->
+        Logger.info("Encoded #{Path.basename(path)} again to fit the upload request")
+
+      {:error, reason} ->
+        File.rm(shrunk_path)
+
+        Logger.warning(
+          "Could not make #{Path.basename(path)} smaller for the upload request: " <>
+            inspect(reason)
+        )
+    end
+
+    :ok
+  end
+
+  @spec check_fit_bitrate(integer()) :: :ok | {:error, {:video_bitrate_too_low, integer()}}
+  defp check_fit_bitrate(video_kbps) when video_kbps >= @min_fit_video_kbps, do: :ok
+  defp check_fit_bitrate(video_kbps), do: {:error, {:video_bitrate_too_low, video_kbps}}
+
+  @spec omit_over_limit([{String.t(), non_neg_integer()}], pos_integer()) :: [String.t()]
+  defp omit_over_limit(sizes, limit) do
+    {kept, omitted} = Lolek.UploadBudget.take_within(sizes, limit)
+
+    Enum.each(omitted, fn path ->
+      Logger.warning("Omitting media #{Path.basename(path)}: above the upload request limit")
+    end)
+
+    kept
+  end
+
+  @spec file_sizes([String.t()]) :: [{String.t(), non_neg_integer()}]
+  defp file_sizes(files) do
+    Enum.map(files, fn path ->
+      case Lolek.File.file_size(path) do
+        {:ok, size} -> {path, size}
+        _error -> {path, 0}
+      end
+    end)
+  end
+
+  @spec total_size([{String.t(), non_neg_integer()}]) :: non_neg_integer()
+  defp total_size(sizes), do: sizes |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
   @spec ensure_telegram_file_size(String.t()) :: :ok | {:error, term()}
   defp ensure_telegram_file_size(file_path) do

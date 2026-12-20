@@ -31,6 +31,10 @@ defmodule Lolek.Test.AdminTelegram do
   @impl true
   def send_photo(_chat_id, _file_id, _options), do: {:error, :not_used}
   @impl true
+  def send_animation(_chat_id, _animation, _options), do: {:error, :not_used}
+  @impl true
+  def send_document(_chat_id, _document, _options), do: {:error, :not_used}
+  @impl true
   def send_media_group(_chat_id, _media, _options), do: {:error, :not_used}
 
   defp record(call) do

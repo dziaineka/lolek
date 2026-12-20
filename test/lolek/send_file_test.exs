@@ -30,6 +30,14 @@ defmodule Lolek.SendFileTest do
       do: respond({:send_photo, chat_id, file_id, options})
 
     @impl true
+    def send_animation(chat_id, animation, options),
+      do: respond({:send_animation, chat_id, animation, options})
+
+    @impl true
+    def send_document(chat_id, document, options),
+      do: respond({:send_document, chat_id, document, options})
+
+    @impl true
     def edit_message_reply_markup(chat_id, message_id, options),
       do: respond({:edit_message_reply_markup, chat_id, message_id, options})
 
@@ -100,6 +108,14 @@ defmodule Lolek.SendFileTest do
       do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
 
     @impl true
+    def send_animation(_chat_id, _animation, _options),
+      do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
+
+    @impl true
+    def send_document(_chat_id, _document, _options),
+      do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
+
+    @impl true
     def edit_message_reply_markup(_chat_id, _message_id, _options),
       do: raise(Application.fetch_env!(:lolek, :telegram_test_error))
 
@@ -129,7 +145,8 @@ defmodule Lolek.SendFileTest do
       :telegram_local_file_uploads,
       :post_source_caption,
       :post_requester_caption,
-      :max_gallery_media
+      :max_gallery_media,
+      :upload_chat_id
     ]
 
     saved = Map.new(keys, &{&1, Application.fetch_env(:lolek, &1)})
@@ -545,6 +562,96 @@ defmodule Lolek.SendFileTest do
         assert String.ends_with?(upload_file_name, ".mp4")
         assert [] = Path.wildcard(Path.join(Path.dirname(file_path), ".telegram-upload-*"))
       end
+    end
+  end
+
+  describe "upload chat" do
+    setup do
+      Application.put_env(:lolek, :upload_chat_id, -100_123)
+      :ok
+    end
+
+    test "uploads each file to the upload chat and sends the rich message with the file_ids" do
+      respond_with(fn
+        {:send_photo, -100_123, _source, _options}, _attempt ->
+          {:ok, %ExGram.Model.Message{photo: [%ExGram.Model.PhotoSize{file_id: "p1"}]}}
+
+        {:send_video, -100_123, _source, _options}, _attempt ->
+          {:ok, %ExGram.Model.Message{video: %ExGram.Model.Video{file_id: "v2"}}}
+
+        {:send_animation, -100_123, _source, _options}, _attempt ->
+          {:ok, %ExGram.Model.Message{animation: %ExGram.Model.Animation{file_id: "a3"}}}
+
+        {:send_rich_message, 123, _rich_message, _options}, _attempt ->
+          {:ok,
+           rich_response([
+             %ExGram.Model.RichBlockCollage{
+               type: "collage",
+               blocks: [
+                 photo_block("p1"),
+                 video_block("v2"),
+                 %ExGram.Model.RichBlockAnimation{
+                   type: "animation",
+                   animation: %ExGram.Model.Animation{file_id: "a3"}
+                 }
+               ]
+             }
+           ])}
+      end)
+
+      files = [
+        tmp_file("gallery-1.jpg", "media"),
+        tmp_file("gallery-2.mp4", "media"),
+        tmp_file("gallery-3.gif", "media")
+      ]
+
+      assert {:ok, {:sent_media, "/tmp", [{".jpg", "p1"}, {".mp4", "v2"}, {".gif", "a3"}]}} =
+               Lolek.send_file(123, {:prepared_media, "/tmp", files})
+
+      assert_receive {:send_photo, -100_123, {:file_content, %File.Stream{}, "gallery-1.jpg"},
+                      photo_options}
+
+      assert_receive {:send_video, -100_123, {:file_content, %File.Stream{}, "gallery-2.mp4"},
+                      video_options}
+
+      assert_receive {:send_animation, -100_123, {:file_content, %File.Stream{}, "gallery-3.gif"},
+                      _animation_options}
+
+      assert photo_options[:disable_notification] == true
+      assert video_options[:supports_streaming] == true
+
+      assert_receive {:send_rich_message, 123, rich_message, _options}
+      assert ["p1", "v2", "a3"] = rich_message |> input_media() |> Enum.map(& &1.media)
+    end
+
+    test "uploads a file in the rich message when the upload chat does not take it" do
+      respond_with(fn
+        {:send_video, -100_123, _source, _options}, _attempt ->
+          {:error, bad_request()}
+
+        {:send_rich_message, 123, _rich_message, _options}, _attempt ->
+          {:ok, rich_response([video_block("v1")])}
+      end)
+
+      file_path = tmp_file("downloaded.mp4", "media")
+
+      assert {:ok, {:sent_media, _, [{".mp4", "v1"}]}} =
+               Lolek.send_file(123, {:prepared_media, Path.dirname(file_path), [file_path]})
+
+      assert_receive {:send_rich_message, 123, rich_message, _options}
+
+      assert [%ExGram.Model.InputMediaVideo{media: {:file_content, %File.Stream{}, _name}}] =
+               input_media(rich_message)
+    end
+
+    test "does not upload cached media again" do
+      respond_with(fn _call, _attempt -> {:ok, rich_response([video_block("file-id")])} end)
+
+      assert {:ok, {:ready_media, [{"file-id", ".mp4"}]}} =
+               Lolek.send_file(123, {:ready_media, [{"file-id", ".mp4"}]})
+
+      refute_receive {:send_video, _, _, _}
+      assert_receive {:send_rich_message, 123, _rich_message, _options}
     end
   end
 

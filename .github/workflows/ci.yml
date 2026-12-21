@@ -140,6 +140,8 @@ jobs:
             name: NixOS upstream corpus test
           - check: nixos-service
             name: NixOS service test
+          - check: nixos-local-upload
+            name: NixOS local upload test
           - check: nixos-video-budget
             name: NixOS video budget test
           - check: nixos-private-media

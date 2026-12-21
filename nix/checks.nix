@@ -104,6 +104,16 @@ in
       ;
   };
 
+  nixos-local-upload = import ./tests/local-upload.nix {
+    inherit
+      pkgs
+      module
+      package
+      telegym
+      telegymModule
+      ;
+  };
+
   nixos-video-budget = import ./tests/video-budget.nix {
     inherit
       pkgs

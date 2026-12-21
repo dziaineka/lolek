@@ -81,20 +81,27 @@
         }
       );
 
+      lib.nixosTests =
+        {
+          system,
+          package ? self.packages.${system}.lolek,
+        }:
+        import ./nix/tests {
+          inherit package;
+          pkgs = pkgsFor system;
+          module = self.nixosModules.default;
+          inherit (self.packages.${system}) telegym;
+          testCases = self.packages.${system}.get-test-cases;
+        };
+
       checks = forAllSystems (
         system:
         import ./nix/checks.nix {
           pkgs = pkgsFor system;
           root = ./.;
-          module = self.nixosModules.default;
-          package = self.packages.${system}.lolek;
-          corpus = self.packages.${system}.corpus;
-          telegym = self.packages.${system}.telegym;
-          telegymModule = import ./nix/telegym/module.nix {
-            package = self.packages.${system}.telegym;
-          };
-          testCases = self.packages.${system}.get-test-cases;
+          inherit (self.packages.${system}) corpus;
         }
+        // self.lib.nixosTests { inherit system; }
       );
 
       apps = forAllSystems (

@@ -2,11 +2,6 @@
   pkgs,
   root,
   corpus,
-  module ? null,
-  package ? null,
-  telegym ? null,
-  telegymModule ? null,
-  testCases ? null,
 }:
 
 let
@@ -88,90 +83,4 @@ in
         ruff check --no-cache .
         touch "$out"
       '';
-}
-// pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-  nixos-module-url-allowlist = import ./tests/module-url-allowlist.nix {
-    inherit pkgs module package;
-  };
-
-  nixos-service = import ./tests/service.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-local-upload = import ./tests/local-upload.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-video-budget = import ./tests/video-budget.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-private-media = import ./tests/private-media.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-tiktok-audio-mux = import ./tests/tiktok-audio-mux.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-concurrency = import ./tests/concurrency.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-deadline = import ./tests/deadline.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      ;
-  };
-
-  nixos-corpus = import ./tests/corpus.nix {
-    inherit
-      pkgs
-      module
-      package
-      telegym
-      telegymModule
-      testCases
-      ;
-  };
 }

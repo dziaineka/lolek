@@ -157,7 +157,8 @@ unless hw_acceleration in ["none", "vaapi", "qsv"] do
   raise "Config LOLEK_HW_ACCELERATION must be one of \"none\", \"vaapi\", \"qsv\", got: #{inspect(hw_acceleration)}"
 end
 
-unless max_file_size_to_send_to_telegram <= max_upload_request_size do
+if not telegram_local_file_uploads and
+     max_file_size_to_send_to_telegram > max_upload_request_size do
   raise "Config LOLEK_MAX_FILE_SIZE_TO_SEND_TO_TELEGRAM (#{max_file_size_to_send_to_telegram}) must be <= LOLEK_MAX_UPLOAD_REQUEST_SIZE (#{max_upload_request_size})"
 end
 
